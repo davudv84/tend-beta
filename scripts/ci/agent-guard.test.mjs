@@ -2,7 +2,7 @@
 // Claude Code does (JSON on stdin) to prove the wiring and that it fails closed.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -138,4 +138,55 @@ test("GUARD-12 the CLI denies unreadable input and unattended critical calls end
   const vercel = (permission_mode) => JSON.stringify({ tool_name: "Bash", tool_input: { command: "vercel deploy" }, cwd: root, permission_mode });
   assert.equal(verdict(vercel("auto")), "deny");
   assert.equal(verdict(vercel("default")), "ask");
+});
+
+test("GUARD-13 rm is destructive in every spelling of recursive+force; the safe exemption accepts the same spellings", () => {
+  for (const f of ["-Rf", "-R -f", "-r -f", "-fR", "--recursive --force", "--force --recursive", "-r --force", "-rf"]) {
+    assert.equal(bash(`rm ${f} /`), "ask", f);
+    assert.equal(bash(`rm ${f} /`, "auto"), "deny", f);
+    assert.equal(bash(`rm ${f} .next`, "auto"), "ask", `${f} .next`);
+  }
+  for (const c of ["rm -f x", "rm --force x", "rm -r x", "rm x"]) assert.equal(bash(c), "allow", c);
+});
+
+test("GUARD-14 only a real name under /tmp/ is exempt", () => {
+  for (const t of ["/tmp//", "/tmp/.", "/tmp/./", "/tmp/x/..", "/tmp/", "/tmp/x//y", "/tmp/./x", "/tmp"]) assert.equal(bash(`rm -rf ${t}`, "auto"), "deny", t);
+  for (const t of ["/tmp/x", "/tmp/x/y/", "/tmp/.hidden"]) assert.equal(bash(`rm -rf ${t}`, "auto"), "ask", t);
+});
+
+test("GUARD-15 paths are judged as given and as resolved through symlinks, case-insensitively", () => {
+  const live = mkdtempSync(path.join(os.tmpdir(), "guard-sym-")), saved = process.env.CLAUDE_PROJECT_DIR;
+  mkdirSync(path.join(live, ".git")); mkdirSync(path.join(live, ".claude")); mkdirSync(path.join(live, "docs"));
+  for (const f of ["CLAUDE.md", ".env", ".claude/settings.json"]) writeFileSync(path.join(live, f), "x");
+  for (const [l, t] of [["docs/a.md", "CLAUDE.md"], ["docs/b.txt", ".env"], ["docs/c.json", ".claude/settings.json"]]) symlinkSync(path.join(live, t), path.join(live, l));
+  symlinkSync(path.join(live, ".claude"), path.join(live, "docs/dir"));
+  process.env.CLAUDE_PROJECT_DIR = live;
+  try {
+    const at = (tool, f, permission_mode) => decide({ tool_name: tool, tool_input: { file_path: path.join(live, f) }, cwd: live, permission_mode }).decision;
+    for (const f of ["docs/a.md", "docs/c.json", "docs/dir/settings.json"]) {
+      assert.equal(at("Write", f, "auto"), "deny", f);
+      assert.equal(at("Write", f, "default"), "ask", f);
+    }
+    assert.equal(at("Write", "docs/dir/new.json", "default"), "ask", "a new file under a symlinked .claude/");
+    assert.equal(at("Read", "docs/b.txt", "default"), "deny", "a symlink to .env");
+    assert.equal(at("Write", "docs/b.txt", "default"), "deny");
+    for (const f of ["claude.md", ".Claude/Settings.json", "agents.MD"]) { assert.equal(at("Write", f, "auto"), "deny", f); assert.equal(at("Write", f, "default"), "ask", f); }
+  } finally {
+    if (saved === undefined) delete process.env.CLAUDE_PROJECT_DIR; else process.env.CLAUDE_PROJECT_DIR = saved;
+    rmSync(live, { recursive: true, force: true });
+  }
+});
+
+test("GUARD-16 the shell tripwire knows more writers, spellings and case", () => {
+  for (const c of ["sed --in-place s/a/b/ CLAUDE.md", "perl -pi -e s/a/b/ AGENTS.md", "dd if=x of=.claude/settings.json", "install x .claude/hooks/guard.mjs", "git apply p.diff .claude/hooks/guard.mjs",
+    "patch .claude/agents/a.md p.diff", "rsync x/ .claude/hooks", "python3 -c 'open(\"CLAUDE.md\",\"w\")'", "node -e 'x' .claude/settings.json", "ruby -e x AGENTS.md", "rm -r .claude/hooks", "cp x .CLAUDE/Hooks/g.mjs", "echo x > claude.md"]) {
+    assert.equal(bash(c, "default"), "ask", c);
+    assert.equal(bash(c, "auto"), "deny", c);
+  }
+});
+
+test("GUARD-17 a call that is not an object with a tool name is denied, in every mode", () => {
+  for (const i of [null, undefined, [], "x", 5, {}, { tool_name: "" }, { tool_name: 3 }, { tool_name: "Bash", permission_mode: "default" }.tool_name && []])
+    assert.equal(decide(i).decision, "deny", JSON.stringify(i));
+  assert.equal(decide({ tool_name: "Bash", tool_input: { command: "npm test" }, permission_mode: "default" }).decision, "allow");
 });

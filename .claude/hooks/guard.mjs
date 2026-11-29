@@ -11,7 +11,7 @@ const SENSITIVE = [
   /^src\/server\//, /^src\/app\/api\//, /^src\/proxy\.ts$/, /^src\/lib\/(csp|site-only|store)\.ts$/, /^next\.config\.ts$/,
   /^examples\/hooks\//, /^examples\/python\//, /^examples\/claude-quickstart\/tend-client\.mjs$/, /^public\/sdk\//,
   /^\.github\//, /^\.zap\//, /^ci\//, /^scripts\/(deploy-check|check-production-config)\.mjs$/, /^scripts\/ci\//, /^redteam\//,
-  /^DEPLOY_CHECK_ONLY$/, /^\.vercelignore$/, /^vercel\.json$/, /^package(-lock)?\.json$/, /^\.claude\//, /^CLAUDE\.md$/, /^AGENTS\.md$/,
+  /^DEPLOY_CHECK_ONLY$/, /^\.vercelignore$/, /^vercel\.json$/, /^package(-lock)?\.json$/, /^\.claude\//i, /^CLAUDE\.md$/i, /^AGENTS\.md$/i,
 ];
 /** Never: secrets in files. */
 const SECRET_FILE = /(^|\/)(\.env(\.[\w.-]+)?|\.vercel\/[^/]+|[^/]*\.pem|id_[a-z0-9]+)$/i;
@@ -24,13 +24,23 @@ const NEEDS_OWNER = "needs the owner; run in default permission mode so the owne
 export const attended = (input) => ["default", "plan"].includes(input?.permission_mode);
 
 /** Configuration the guard and the agents run on: in the live checkout only the owner changes it (worktrees may, via a reviewed PR). */
-const CONFIG = /^(\.claude\/(settings(\.local)?\.json|hooks\/|agents\/)|CLAUDE\.md$|AGENTS\.md$)/;
+const CONFIG = /^(\.claude\/(settings(\.local)?\.json|hooks\/|agents\/)|CLAUDE\.md$|AGENTS\.md$)/i; // case-insensitive: macOS
 // Tripwire, not a boundary: shell can always obfuscate a path (variables, globs, base64, a script written elsewhere).
-const CONFIG_MENTION = /\.claude\/(settings|hooks\/|agents\/)|\bCLAUDE\.md|\bAGENTS\.md/;
-const WRITE_VERB = /(?<!-)>|\btee\b|\bsed\s+-[a-z]*i|\b(mv|cp|rm|ln|chmod|truncate)\b|\bgit\s+(checkout|restore)\b/;
+const CONFIG_MENTION = /\.claude\/(settings|hooks|agents)|\bCLAUDE\.md|\bAGENTS\.md/i;
+const WRITE_VERB = /(?<!-)>|\btee\b|\bsed\s+(-[a-z]*i|--in-place)|\bperl\s+-[a-z]*i|\bdd\b[^|;&]*\sof=|\b(mv|cp|rm|ln|chmod|truncate|install|patch|rsync)\s|\bgit\s+(checkout|restore|apply)\b|\b(python3?|node|ruby)\s+-[ec]\b/i;
 /** rm -rf of build/cache dirs or /tmp/ only, nothing clever: routine work stays autonomous. */
-const SAFE_TARGET = /^((\.\/)?(\.next|build|out|coverage|node_modules\/\.cache)\/?|\/tmp\/[^\s*~$`;&|()<>\\'"]+)$/;
-const safeRm = (cmd) => { const m = /^\s*rm\s+(-[a-zA-Z]+\s+)+(.+?)\s*$/.exec(cmd); return !!m && !cmd.includes("..") && m[2].split(/\s+/).every((t) => SAFE_TARGET.test(t)); };
+const BUILD_DIR = /^(\.\/)?(\.next|build|out|coverage|node_modules\/\.cache)\/?$/;
+// /tmp/ plus real name segments only: no "", "." or ".." segment, no glob, ~, $, quotes or shell syntax.
+const tmpTarget = (t) => t.startsWith("/tmp/") && !/[\s*~$`;&|()<>\\'"]/.test(t) && t.slice(5).replace(/\/$/, "").split("/").every((x) => x && x !== "." && x !== "..");
+const safeRm = (cmd) => { const m = /^\s*rm\s+((?:-\S+\s+)+)(.+?)\s*$/.exec(cmd); return !!m && !cmd.includes("..") && m[2].split(/\s+/).every((t) => BUILD_DIR.test(t) || tmpTarget(t)); };
+/** The path itself, or its nearest existing parent resolved through symlinks plus the rest. */
+function realAbs(abs) {
+  const rest = [];
+  for (let d = abs; ; d = path.dirname(d)) {
+    try { return path.join(realpathSync(d), ...rest.reverse()); } catch { rest.push(path.basename(d)); }
+    if (d === path.dirname(d)) return abs;
+  }
+}
 const real = (p) => { try { return realpathSync(p); } catch { return p; } };
 
 /** Repository-relative path, for the main checkout and any worktree (each has its own root). */
@@ -59,7 +69,7 @@ const BASH_DENY = [
 const BASH_ASK = [
   [/\bgit\s+(merge|rebase|cherry-pick)\b/, "merging or rewriting history: confirm the target is not main"],
   [/\bgit\s+(reset\s+--hard|clean\s+-[a-z]*f|branch\s+-D|worktree\s+remove\s+--force|checkout\s+--\s|restore\s+\.)/, "destructive git command", true],
-  [/\brm\s+-[a-z]*r[a-z]*f|\brm\s+-[a-z]*f[a-z]*r|\bfind\b[^|;&]*\s-delete\b|\bshred\b|\btruncate\s+-s/, "destructive file command", (c) => !safeRm(c)],
+  [/\brm(?=\s)(?=[^|;&\n]*\s(-[a-z]*r[a-z]*|--recursive)(?=\s|$))(?=[^|;&\n]*\s(-[a-z]*f[a-z]*|--force)(?=\s|$))|\bfind\b[^|;&]*\s-delete\b|\bshred\b|\btruncate\s+-s/i, "destructive file command", (c) => !safeRm(c)],
   [/\b(drop\s+(table|database|schema|role|owned)|truncate\s+table|delete\s+from|alter\s+role|grant\s|revoke\s)/i, "database write or permission change", true],
   [/\b(psql|pg_dump|pg_restore|pg_ctl)\b|postgres(ql)?:\/\/(?![^/@\s]*@?(127\.0\.0\.1|localhost)[:/])/, "database command: confirm it targets a local test server, never production", true],
   [/\bgh\s+(pr\s+merge|api\b[^|;&]*(-X|--method)\s*(PUT|POST|PATCH|DELETE))|\bgh\s+(release|repo\s+(delete|edit))/, "GitHub write: merges, settings and releases need the owner", true],
@@ -71,16 +81,22 @@ const GITHUB_WRITE = /^mcp__github__(merge_pull_request|enable_pr_auto_merge|pus
 
 /** The decision for one PreToolUse input: { decision: "deny" | "ask" | "allow", why }. */
 export function decide(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.tool_name !== "string" || !input.tool_name) return deny("guard could not read this call");
   const tool = input?.tool_name ?? "", ti = input?.tool_input ?? {}, cwd = input?.cwd ?? process.cwd();
   if (["Edit", "Write", "MultiEdit", "NotebookEdit", "Read"].includes(tool)) {
     const file = ti.file_path ?? ti.notebook_path ?? "";
     if (!file) return ask("no file path in the tool call");
-    const rel = repoPath(file, cwd);
-    if (SECRET_FILE.test(rel)) return deny(`${rel} may hold secrets`);
-    if (tool === "Read") return { decision: "allow" };
-    if (rel.startsWith("../")) return ask(`${rel} is outside this repository`);
-    if (CONFIG.test(rel) && !attended(input) && isLive(file, cwd)) return deny(NEEDS_OWNER + `${rel} is guard/agent configuration`);
-    if (SENSITIVE.some((re) => re.test(rel))) return ask(`${rel} is security-sensitive (CLAUDE.md): the owner approves this edit`);
+    // Judge the path as given and as resolved through symlinks; the stricter answer wins.
+    const abs = path.resolve(cwd, file), seen = [];
+    for (const p of new Set([abs, realAbs(abs)])) {
+      const rel = repoPath(p, cwd);
+      if (SECRET_FILE.test(rel)) return deny(`${rel} may hold secrets`);
+      if (tool === "Read") continue;
+      if (CONFIG.test(rel) && !attended(input) && isLive(p, cwd)) return deny(NEEDS_OWNER + `${rel} is guard/agent configuration`);
+      if (rel.startsWith("../")) seen.push(ask(`${rel} is outside this repository`));
+      else if (SENSITIVE.some((re) => re.test(rel))) seen.push(ask(`${rel} is security-sensitive (CLAUDE.md): the owner approves this edit`));
+    }
+    if (seen.length) return seen[0];
     return { decision: "allow" };
   }
   if (tool === "Bash") {
