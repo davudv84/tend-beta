@@ -29,6 +29,8 @@ const nextConfig: NextConfig = {
       ],
     }];
   },
+  // Preview only: a site-only build carries its mode into the bundles, so the running preview is site-only whatever the project's runtime variables say.
+  env: { TEND_SITE_ONLY: process.env.TEND_SITE_ONLY ?? "" },
   poweredByHeader: false,
   // The stylesheet goes into the page itself instead of a separate request that holds up the first paint (the CSP allows inline styles).
   experimental: { inlineCss: true },
