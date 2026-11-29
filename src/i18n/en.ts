@@ -1225,17 +1225,8 @@ export const en = {
       body: "When a rule says ask first, the request waits with its exact text until you allow it once or decline it.",
       link: "How approvals work",
       alt: "TEND's Overview with one request waiting: Claude Code wants to run git push origin feature/discount-codes, with Allow once and Don't allow.",
+      phoneAlt: "TEND on a phone: Claude Code wants to run a command. The exact request is shown with Allow once and Don't allow.",
       callouts: { request: "The exact request, word for word.", rule: "The rule that held it.", once: "Allow once runs it one time." },
-    },
-    start: {
-      title: "Start in three steps.",
-      body: "From an empty workspace to a first approved action in a few minutes.",
-      steps: [
-        { title: "Create an account", body: "Your own workspace, for testing with fictional data.", demo: "Or look around the read-only demo first, with sample agents." },
-        { title: "Connect an agent", body: "Guided setup gives it its own key and runs one real test action." },
-        { title: "Choose its rules", body: "Everything starts blocked. Allow, ask first or never, tool by tool." },
-      ],
-      docs: "Read the setup guide",
     },
     works: {
       title: "Built for the agents you already run.",
@@ -1244,6 +1235,9 @@ export const en = {
       groups: { agents: "Agents and models", frameworks: "Frameworks", protocols: "Protocols" },
       notTested: "Implemented, not yet verified",
       planned: "Planned",
+      note: (n: number, date: string) => `${n} integrations verified by TEND's own test suite, last run ${date}. This is internal testing, not an independent certification.`,
+      generic: "Other agents that speak MCP, HTTP or an OpenAI-compatible API can connect the same way. They are not verified until they have a run of their own.",
+      docs: "Connection guide",
       report: "Verification report",
     },
     trust: {

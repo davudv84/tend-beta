@@ -734,18 +734,18 @@
   height: var(--h);
   max-width: none;
 }
-/* The one thing to look at on a plane: a ring in TEND's mint, on while its step is. */
+/* The one thing to look at on a plane: a thin ring in TEND's mint, exactly on the element (same box, same corner radius), outside it, so
+   the element itself stays clear. On while its step is. It is part of the plane, so it takes the plane's perspective. */
 .mk .ps-ring {
   position: absolute;
   left: var(--rl);
   top: var(--rt);
   width: var(--rw);
   height: var(--rh);
-  border-radius: 10px;
-  border: 2px solid var(--sage);
-  box-shadow: 0 0 0 5px rgb(95 184 146 / 0.14);
+  border-radius: var(--rr);
+  box-shadow: 0 0 0 2px var(--sage), 0 0 0 5px rgb(95 184 146 / 0.1);
   /* It settles onto its target as its step arrives. */
-  transform: scale(calc(1.06 - 0.06 * var(--wr, 1)));
+  transform: scale(calc(1.03 - 0.03 * var(--wr, 1)));
 }
 /* A plane that is not in front goes dark rather than see-through. */
 .mk .ps-dim {
@@ -762,7 +762,7 @@
 @media (max-width: 767px) {
   .mk .ps-layer { width: 360px; height: 400px; left: -180px; top: -200px; }
   .mk .ps-shot { left: var(--ml); top: var(--mt); width: var(--mw); height: var(--mh); }
-  .mk .ps-ring { left: var(--mrl); top: var(--mrt); width: var(--mrw); height: var(--mrh); border-radius: 8px; }
+  .mk .ps-ring { left: var(--mrl); top: var(--mrt); width: var(--mrw); height: var(--mrh); border-radius: var(--mrr); }
 }
 /* The hero scene, shrunk by the engine into the first plane. */
 .mk .ps-hero {

@@ -49,11 +49,11 @@ const FINAL: Track = [[0.88, 1], [0.97, 1.2]];
 
 /** How present stage `k` is: 1 on its hold, crossing over in the middle of the turn on either side. */
 export function weight(s: number, k: number) {
-  const f = 0.06;
+  const f = 0.08;
   const [a, b] = HOLDS[k];
   const prev = k > 0 ? (HOLDS[k - 1][1] + a) / 2 : -1;
   const next = k < HOLDS.length - 1 ? (b + HOLDS[k + 1][0]) / 2 : 2;
-  return Math.min(clamp((s - prev) / f + 0.5), clamp((next - s) / f + 0.5));
+  return ease(Math.min(clamp((s - prev) / f + 0.5), clamp((next - s) / f + 0.5)));
 }
 
 export type Frame = ReturnType<typeof frame>;
@@ -79,15 +79,17 @@ export function frame(s: number, mobile: boolean, centered = mobile) {
     planes: Array.from({ length: PLANES }, (_, i) => {
       const d = i - p; // < 0: already explained; 0: in front; > 0: still to come
       // Explained: dark by d = -0.25, then lifts and fades (a dark fade only darkens what is behind it). To come: dark, opaque.
-      const dim = d < 0 ? clamp(-d * 4) : 0.8 * clamp(d * 1.4);
-      const opacity = d < 0 ? 1 - clamp((-d - 0.25) / 0.25) : 1;
-      return { z: -d * gap, y: d < 0 ? d * 150 : -d * 40 * (gap / 150), dim, opacity: opacity * appear };
+      const dim = d < 0 ? ease(clamp(-d * 1.25)) : 0.8 * ease(clamp(d));
+      const opacity = d < 0 ? 1 - ease(clamp((-d - 0.6) / 0.4)) : 1;
+      const lift = d < 0 ? -ease(clamp(-d)) * 150 + d * 40 : -d * 40 * (gap / 150);
+      return { z: -d * gap, y: lift, dim, opacity: opacity * (i === 0 ? 1 : appear) };
     }),
     weights,
     /** The hero picture's shrink into the first plane, 0 → 1. */
     shrink: ease(clamp(s / HERO_END)),
     heroText: 1 - clamp((s - 0.004) / 0.028),
-    heroOut: clamp((s - HERO_END) / 0.03),
+    /** The hero hands over to the first plane in one step: the picture has shrunk exactly onto it by then, so nothing is seen twice. */
+    heroOut: s >= HERO_END ? 1 : 0,
   };
 }
 
