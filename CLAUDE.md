@@ -38,7 +38,7 @@ An agent changes only what it owns. Work outside its area goes back to the Lead.
 2. **Build.** Each agent works in its own worktree on `agent/<role>/<task>`, pinned to the Lead's working commit:
    `node scripts/agent-worktree.mjs create <role>/<task>` (not `isolation: "worktree"`, which starts from an older base). The brief names the
    worktree path and the pin; the agent runs `node scripts/agent-worktree.mjs verify <path>` first and stops on divergence. Before integrating,
-   the Lead verifies again. Nothing ever resets or deletes a worktree with uncommitted work. The change includes its tests.
+   the Lead verifies again with its own record, `verify <path> --base <pin sha>` (the pin file in the worktree is writable by the agent). Nothing ever resets or deletes a worktree with uncommitted work. The change includes its tests.
 3. **Verify.** QA runs, in the worktree: `npx eslint`, `npm run typecheck` (runs `next typegen` first; plain `tsc` misses the generated `LayoutProps` types), the touched tests, `npm test` (with `TEND_TEST_DATABASE_URL`
    for PostgreSQL), the affected `npm run e2e:*`, and `npm run build`. New protective logic needs a negative control: remove it, a test fails.
 4. **Review.** Never by the author. QA reviews every change; Security reviews every *sensitive* change and anything touching data, auth,
