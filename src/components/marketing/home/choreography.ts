@@ -64,7 +64,7 @@ export const PLANES = 4;
 export function frame(s: number, mobile: boolean, centered = mobile) {
   const r = mobile ? 0.5 : centered ? 0.65 : 1;
   const gap = at(GAP, s) * (mobile ? 0.7 : 1);
-  const weights = HOLDS.map((_, k) => weight(s, k));
+  const weights = HOLDS.map((_, k) => (k === 0 ? 1 - ease(clamp((s - 0.035) / 0.07)) : weight(s, k)));
   // Which plane is in front, continuously: 0 on Connect … 3 on Monitor.
   const p = weights.reduce((sum, w, k) => sum + (k > 0 ? w * (k - 1) : 0), 0);
   const appear = clamp((s - HERO_END) / 0.03);
@@ -74,13 +74,13 @@ export function frame(s: number, mobile: boolean, centered = mobile) {
     rx: at(RX, s) * r,
     ry: at(RY, s) * r,
     dolly: at(DOLLY, s),
-    final: at(FINAL, s) * (mobile ? 0.9 : 1),
+    final: at(FINAL, s) * (mobile ? 0.82 : 1),
     gap,
     planes: Array.from({ length: PLANES }, (_, i) => {
       const d = i - p; // < 0: already explained; 0: in front; > 0: still to come
       // Explained: dark by d = -0.25, then lifts and fades (a dark fade only darkens what is behind it). To come: dark, opaque.
-      const dim = d < 0 ? ease(clamp(-d * 1.25)) : 0.8 * ease(clamp(d));
-      const opacity = d < 0 ? 1 - ease(clamp((-d - 0.6) / 0.4)) : 1;
+      const dim = d < 0 ? ease(clamp(-d * 2)) : 0.8 * ease(clamp(d));
+      const opacity = d < 0 ? 1 - ease(clamp((-d - 0.5) / 0.4)) : 1;
       const lift = d < 0 ? -ease(clamp(-d)) * 150 + d * 40 : -d * 40 * (gap / 150);
       return { z: -d * gap, y: lift, dim, opacity: opacity * (i === 0 ? 1 : appear) };
     }),
