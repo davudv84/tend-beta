@@ -2,13 +2,16 @@
 // Claude Code does (JSON on stdin) to prove the wiring and that it fails closed.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { decide } from "../../.claude/hooks/guard.mjs";
+import { attended, decide } from "../../.claude/hooks/guard.mjs";
 
 const root = path.resolve(import.meta.dirname, "../..");
-const edit = (file) => decide({ tool_name: "Edit", tool_input: { file_path: path.join(root, file) }, cwd: root }).decision;
-const bash = (command) => decide({ tool_name: "Bash", tool_input: { command }, cwd: root }).decision;
+// GUARD-1..6 run attended (the owner sees every "ask"); GUARD-7+ vary the permission mode.
+const edit = (file, permission_mode = "default") => decide({ tool_name: "Edit", tool_input: { file_path: path.join(root, file) }, cwd: root, permission_mode }).decision;
+const bash = (command, permission_mode = "default") => decide({ tool_name: "Bash", tool_input: { command }, cwd: root, permission_mode }).decision;
 
 test("GUARD-1 ordinary work is allowed: UI, copy, docs and tests outside the security paths", () => {
   for (const f of ["src/components/marketing/hero.tsx", "src/app/(site)/about/page.tsx", "src/i18n/en.ts", "src/app/robots.ts", "docs/operations.md", "src/lib/projection.test.ts", "scripts/vapid-keys.mjs"])
@@ -47,7 +50,7 @@ test("GUARD-4 main, history and production are never touched by an agent; destru
 
 test("GUARD-5 Vercel and GitHub writes through tools need the owner; reads do not", () => {
   for (const t of ["mcp__Vercel__create_deployment", "mcp__Vercel__update_project", "mcp__Vercel__request_promote", "mcp__Vercel__create_project_env", "mcp__github__merge_pull_request", "mcp__github__push_files"])
-    assert.equal(decide({ tool_name: t, tool_input: {} }).decision, "ask", t);
+    assert.equal(decide({ tool_name: t, tool_input: {}, permission_mode: "default" }).decision, "ask", t);
   for (const t of ["mcp__Vercel__get_deployment", "mcp__Vercel__list_deployments", "mcp__github__pull_request_read", "mcp__github__create_pull_request"])
     assert.equal(decide({ tool_name: t, tool_input: {} }).decision, "allow", t);
 });
@@ -60,5 +63,79 @@ test("GUARD-6 the hook speaks Claude Code's protocol, and fails closed on input 
   assert.equal(run(JSON.stringify({ tool_name: "Bash", tool_input: { command: "npm test" }, cwd: root })).stdout, "", "allowed calls add nothing");
   const broken = run("not json");
   assert.equal(broken.status, 0);
-  assert.equal(JSON.parse(broken.stdout).hookSpecificOutput.permissionDecision, "ask", "an unreadable call is asked about, never allowed");
+  assert.equal(JSON.parse(broken.stdout).hookSpecificOutput.permissionDecision, "deny", "an unreadable call is denied (the mode is unknown), never allowed");
+});
+
+const UNATTENDED = ["auto", "acceptEdits", "bypassPermissions", "dontAsk", null, "bogus"]; // null: the helpers default undefined to "default";
+const ATTENDED = ["default", "plan"];
+const mcp = (tool_name, permission_mode) => decide({ tool_name, tool_input: {}, permission_mode }).decision;
+
+test("GUARD-7 attended means exactly default or plan", () => {
+  for (const m of ATTENDED) assert.equal(attended({ permission_mode: m }), true, m);
+  for (const m of UNATTENDED) assert.equal(attended({ permission_mode: m }), false, String(m));
+  assert.equal(attended(undefined), false);
+  assert.equal(attended({}), false, "a missing mode");
+  assert.equal(decide({ tool_name: "Bash", tool_input: { command: "vercel deploy" }, cwd: root }).decision, "deny", "a missing mode");
+});
+
+test("GUARD-8 critical commands are asked about when attended and denied when unattended", () => {
+  const critical = ["psql \"$DATABASE_URL\"", `node x.mjs ${remoteDb}`, "echo 'DROP TABLE agents'", "vercel deploy", "gh pr merge 5", "gh api -X PUT repos/o/r/branches/main/protection",
+    "gh release create v1", "gh repo delete o/r", "git reset --hard HEAD~1", "git clean -fdx", "git branch -D x", "git worktree remove --force w", "git checkout -- x", "git restore .",
+    "rm -rf src", "rm -rf build ../x", "find . -delete", "shred f", "truncate -s 0 f", "git merge x && rm -rf /"];
+  for (const c of critical) {
+    for (const m of ATTENDED) assert.equal(bash(c, m), "ask", `${m}: ${c}`);
+    for (const m of UNATTENDED) assert.equal(bash(c, m), "deny", `${m}: ${c}`);
+  }
+  for (const t of ["mcp__Vercel__create_deployment", "mcp__github__merge_pull_request"]) {
+    for (const m of ATTENDED) assert.equal(mcp(t, m), "ask", `${m}: ${t}`);
+    for (const m of UNATTENDED) assert.equal(mcp(t, m), "deny", `${m}: ${t}`);
+  }
+});
+
+test("GUARD-9 routine work stays autonomous in an unattended session", () => {
+  for (const f of ["src/components/marketing/hero.tsx", "docs/operations.md", "src/lib/projection.test.ts"]) assert.equal(edit(f, "auto"), "allow", f);
+  for (const c of ["npm test", "git status", "git commit -m x", "git push -u origin agent/x", "node scripts/x.mjs postgres://tend_test@127.0.0.1:54329/postgres", "git commit -m 'CLAUDE.md -> notes'"])
+    assert.equal(bash(c, "auto"), "allow", c);
+  for (const c of ["git merge agent/x", "git rebase main", "npm install left-pad", "rm -rf .next", "rm -rf ./build", "rm -rf node_modules/.cache", "rm -rf /tmp/x", "rm -rf coverage out"])
+    assert.equal(bash(c, "auto"), "ask", c);
+  assert.equal(edit("src/server/auth.ts", "auto"), "ask", "other sensitive sources reach main only through a reviewed PR");
+  for (const c of ["rm -rf ../x", "rm -rf $HOME", "rm -rf *", "rm -rf ~", "rm -rf /tmp/../etc", "rm -rf build; rm -rf /", "rm -rf /tmp/*"]) assert.equal(bash(c, "auto"), "deny", c);
+});
+
+test("GUARD-10 guard and agent configuration is the owner's in the live checkout, editable in a worktree", () => {
+  const files = [".claude/settings.json", ".claude/settings.local.json", ".claude/hooks/guard.mjs", ".claude/agents/x.md", "CLAUDE.md", "AGENTS.md"];
+  const live = mkdtempSync(path.join(os.tmpdir(), "guard-live-")), wt = path.join(live, ".claude/worktrees/w");
+  mkdirSync(path.join(live, ".git")); mkdirSync(wt, { recursive: true }); writeFileSync(path.join(wt, ".git"), "gitdir: x");
+  const saved = process.env.CLAUDE_PROJECT_DIR;
+  process.env.CLAUDE_PROJECT_DIR = live;
+  try {
+    const at = (dir, f, permission_mode) => decide({ tool_name: "Write", tool_input: { file_path: path.join(dir, f) }, cwd: dir, permission_mode }).decision;
+    for (const f of files) {
+      for (const m of ATTENDED) assert.equal(at(live, f, m), "ask", `live ${m} ${f}`);
+      for (const m of UNATTENDED) { assert.equal(at(live, f, m), "deny", `live ${m} ${f}`); assert.equal(at(wt, f, m), "ask", `worktree ${m} ${f}`); }
+    }
+    delete process.env.CLAUDE_PROJECT_DIR; // falls back to cwd
+    assert.equal(at(live, "CLAUDE.md", "auto"), "deny");
+  } finally {
+    if (saved === undefined) delete process.env.CLAUDE_PROJECT_DIR; else process.env.CLAUDE_PROJECT_DIR = saved;
+    rmSync(live, { recursive: true, force: true });
+  }
+});
+
+test("GUARD-11 shell writes to guard and agent configuration are a tripwire: asked when attended, denied when unattended", () => {
+  for (const c of ["echo x > .claude/settings.json", "sed -i s/a/b/ .claude/hooks/guard.mjs", "cp /tmp/x .claude/agents/a.md", "tee CLAUDE.md < x", "git checkout main -- AGENTS.md", "rm .claude/settings.local.json"]) {
+    assert.equal(bash(c, "default"), "ask", c);
+    for (const m of UNATTENDED) assert.equal(bash(c, m), "deny", `${m}: ${c}`);
+  }
+  for (const c of ["cat CLAUDE.md", "grep x .claude/hooks/guard.mjs", "git add CLAUDE.md"]) assert.equal(bash(c, "auto"), "allow", c);
+});
+
+test("GUARD-12 the CLI denies unreadable input and unattended critical calls end to end", () => {
+  const run = (stdin) => spawnSync(process.execPath, [path.join(root, ".claude/hooks/guard.mjs")], { input: stdin, encoding: "utf8" });
+  const verdict = (stdin) => JSON.parse(run(stdin).stdout).hookSpecificOutput.permissionDecision;
+  assert.equal(verdict("garbage {"), "deny");
+  assert.equal(verdict(""), "deny");
+  const vercel = (permission_mode) => JSON.stringify({ tool_name: "Bash", tool_input: { command: "vercel deploy" }, cwd: root, permission_mode });
+  assert.equal(verdict(vercel("auto")), "deny");
+  assert.equal(verdict(vercel("default")), "ask");
 });

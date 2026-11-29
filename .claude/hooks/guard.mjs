@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // PreToolUse guard for every Claude Code session and agent in this repository (.claude/settings.json). It cannot make TEND less safe:
 // it only adds "deny" (never allowed) and "ask" (needs the owner's approval) on top of Claude Code's own permissions. It fails closed:
-// unreadable input or an error answers "ask". The lists mirror docs/dashboard-api.md (frozen paths) and CLAUDE.md (approval rules).
-import { existsSync, readFileSync } from "node:fs";
+// unreadable input or an error answers "deny". In unattended sessions (any permission_mode but default/plan) "ask" would be approved
+// without the owner seeing it, so critical operations answer "deny" there. The lists mirror docs/dashboard-api.md (frozen paths) and CLAUDE.md (approval rules).
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 
 /** Security-sensitive paths: editing them needs approval (security policy, authentication, authorization, enforcement, gates). */
@@ -17,12 +18,35 @@ const SECRET_FILE = /(^|\/)(\.env(\.[\w.-]+)?|\.vercel\/[^/]+|[^/]*\.pem|id_[a-z
 
 const deny = (why) => ({ decision: "deny", why });
 const ask = (why) => ({ decision: "ask", why });
+const NEEDS_OWNER = "needs the owner; run in default permission mode so the owner is asked: ";
+
+/** Attended = the owner sees every "ask". Anything else, also a missing or unknown mode, is unattended (fail closed). */
+export const attended = (input) => ["default", "plan"].includes(input?.permission_mode);
+
+/** Configuration the guard and the agents run on: in the live checkout only the owner changes it (worktrees may, via a reviewed PR). */
+const CONFIG = /^(\.claude\/(settings(\.local)?\.json|hooks\/|agents\/)|CLAUDE\.md$|AGENTS\.md$)/;
+// Tripwire, not a boundary: shell can always obfuscate a path (variables, globs, base64, a script written elsewhere).
+const CONFIG_MENTION = /\.claude\/(settings|hooks\/|agents\/)|\bCLAUDE\.md|\bAGENTS\.md/;
+const WRITE_VERB = /(?<!-)>|\btee\b|\bsed\s+-[a-z]*i|\b(mv|cp|rm|ln|chmod|truncate)\b|\bgit\s+(checkout|restore)\b/;
+/** rm -rf of build/cache dirs or /tmp/ only, nothing clever: routine work stays autonomous. */
+const SAFE_TARGET = /^((\.\/)?(\.next|build|out|coverage|node_modules\/\.cache)\/?|\/tmp\/[^\s*~$`;&|()<>\\'"]+)$/;
+const safeRm = (cmd) => { const m = /^\s*rm\s+(-[a-zA-Z]+\s+)+(.+?)\s*$/.exec(cmd); return !!m && !cmd.includes("..") && m[2].split(/\s+/).every((t) => SAFE_TARGET.test(t)); };
+const real = (p) => { try { return realpathSync(p); } catch { return p; } };
 
 /** Repository-relative path, for the main checkout and any worktree (each has its own root). */
-export function repoPath(file, cwd = process.cwd()) {
-  let abs = path.resolve(cwd, file), dir = path.dirname(abs);
+function gitRoot(abs, cwd) {
+  let dir = path.dirname(abs);
   while (dir !== path.dirname(dir) && !existsSync(path.join(dir, ".git"))) dir = path.dirname(dir);
-  return path.relative(existsSync(path.join(dir, ".git")) ? dir : cwd, abs).split(path.sep).join("/");
+  return existsSync(path.join(dir, ".git")) ? dir : cwd;
+}
+export function repoPath(file, cwd = process.cwd()) {
+  const abs = path.resolve(cwd, file);
+  return path.relative(gitRoot(abs, cwd), abs).split(path.sep).join("/");
+}
+/** Is this file in the live project checkout (git root = CLAUDE_PROJECT_DIR, else cwd) and not in a separate worktree? */
+function isLive(file, cwd) {
+  const abs = real(path.resolve(cwd, file));
+  return real(gitRoot(abs, real(cwd))) === real(process.env.CLAUDE_PROJECT_DIR || cwd);
 }
 
 const BASH_DENY = [
@@ -34,12 +58,12 @@ const BASH_DENY = [
 ];
 const BASH_ASK = [
   [/\bgit\s+(merge|rebase|cherry-pick)\b/, "merging or rewriting history: confirm the target is not main"],
-  [/\bgit\s+(reset\s+--hard|clean\s+-[a-z]*f|branch\s+-D|worktree\s+remove\s+--force|checkout\s+--\s|restore\s+\.)/, "destructive git command"],
-  [/\brm\s+-[a-z]*r[a-z]*f|\brm\s+-[a-z]*f[a-z]*r|\bfind\b[^|;&]*\s-delete\b|\bshred\b|\btruncate\s+-s/, "destructive file command"],
-  [/\b(drop\s+(table|database|schema|role|owned)|truncate\s+table|delete\s+from|alter\s+role|grant\s|revoke\s)/i, "database write or permission change"],
-  [/\b(psql|pg_dump|pg_restore|pg_ctl)\b|postgres(ql)?:\/\/(?![^/@\s]*@?(127\.0\.0\.1|localhost)[:/])/, "database command: confirm it targets a local test server, never production"],
-  [/\bgh\s+(pr\s+merge|api\b[^|;&]*(-X|--method)\s*(PUT|POST|PATCH|DELETE))|\bgh\s+(release|repo\s+(delete|edit))/, "GitHub write: merges, settings and releases need the owner"],
-  [/\bvercel\b/, "Vercel CLI: deployments need the owner"],
+  [/\bgit\s+(reset\s+--hard|clean\s+-[a-z]*f|branch\s+-D|worktree\s+remove\s+--force|checkout\s+--\s|restore\s+\.)/, "destructive git command", true],
+  [/\brm\s+-[a-z]*r[a-z]*f|\brm\s+-[a-z]*f[a-z]*r|\bfind\b[^|;&]*\s-delete\b|\bshred\b|\btruncate\s+-s/, "destructive file command", (c) => !safeRm(c)],
+  [/\b(drop\s+(table|database|schema|role|owned)|truncate\s+table|delete\s+from|alter\s+role|grant\s|revoke\s)/i, "database write or permission change", true],
+  [/\b(psql|pg_dump|pg_restore|pg_ctl)\b|postgres(ql)?:\/\/(?![^/@\s]*@?(127\.0\.0\.1|localhost)[:/])/, "database command: confirm it targets a local test server, never production", true],
+  [/\bgh\s+(pr\s+merge|api\b[^|;&]*(-X|--method)\s*(PUT|POST|PATCH|DELETE))|\bgh\s+(release|repo\s+(delete|edit))/, "GitHub write: merges, settings and releases need the owner", true],
+  [/\bvercel\b/, "Vercel CLI: deployments need the owner", true],
   [/\bnpm\s+(install|i|add|uninstall|remove|update)\b(?!\s*$)|\bnpm\s+publish\b/, "dependency change: package.json is security-sensitive"],
 ];
 const VERCEL_WRITE = /^mcp__Vercel__(create|edit|update|delete|remove|request_|assign|buy|cancel|patch|put|pause|unpause|approve|complete|start_rolling|invalidate|issue|activate|revoke|restore|stage|add_|upsert|replace|verify|rerequest|retry|accept|authorize|upload|write|run_session|kill|stop|extend|fork)/;
@@ -55,17 +79,23 @@ export function decide(input) {
     if (SECRET_FILE.test(rel)) return deny(`${rel} may hold secrets`);
     if (tool === "Read") return { decision: "allow" };
     if (rel.startsWith("../")) return ask(`${rel} is outside this repository`);
+    if (CONFIG.test(rel) && !attended(input) && isLive(file, cwd)) return deny(NEEDS_OWNER + `${rel} is guard/agent configuration`);
     if (SENSITIVE.some((re) => re.test(rel))) return ask(`${rel} is security-sensitive (CLAUDE.md): the owner approves this edit`);
     return { decision: "allow" };
   }
   if (tool === "Bash") {
     const cmd = String(ti.command ?? "");
     for (const [re, why] of BASH_DENY) if (re.test(cmd)) return deny(why);
-    for (const [re, why] of BASH_ASK) if (re.test(cmd)) return ask(why);
-    return { decision: "allow" };
+    let first;
+    for (const [re, why, crit] of BASH_ASK) if (re.test(cmd)) {
+      if (!attended(input) && (typeof crit === "function" ? crit(cmd) : crit)) return deny(NEEDS_OWNER + why);
+      first ??= ask(why);
+    }
+    if (CONFIG_MENTION.test(cmd) && WRITE_VERB.test(cmd)) return attended(input) ? first ?? ask("writes guard/agent configuration") : deny(NEEDS_OWNER + "writes guard/agent configuration");
+    return first ?? { decision: "allow" };
   }
-  if (VERCEL_WRITE.test(tool)) return ask("Vercel change: deployments, settings and variables need the owner");
-  if (GITHUB_WRITE.test(tool)) return ask("GitHub write: merges and repository changes need the owner");
+  if (VERCEL_WRITE.test(tool)) return attended(input) ? ask("Vercel change: deployments, settings and variables need the owner") : deny(NEEDS_OWNER + "Vercel change");
+  if (GITHUB_WRITE.test(tool)) return attended(input) ? ask("GitHub write: merges and repository changes need the owner") : deny(NEEDS_OWNER + "GitHub write");
   return { decision: "allow" };
 }
 
@@ -76,7 +106,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const r = decide(input);
     out = r.decision === "allow" ? undefined : r;
   } catch (e) {
-    out = ask(`guard could not check this call (${e.message.slice(0, 80)}): asking instead of allowing`);
+    out = deny(`guard could not check this call (${e.message.slice(0, 80)}): the mode is unknown, so denying instead of allowing`);
   }
   if (out) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: out.decision, permissionDecisionReason: `TEND guard: ${out.why}` } }));
   process.exit(0);
