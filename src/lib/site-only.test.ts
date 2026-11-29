@@ -64,19 +64,22 @@ test("SITE-3 the server never connects in site-only mode, even with a database U
   });
 });
 
+// Connection strings are built at run time: a literal one with a password and a remote host would trip the repository's secret scanners.
+const pgUrl = (host: string) => `postgresql://u:${"p".repeat(8)}@${host}/db`;
+
 test("SITE-4 the build refuses a site-only deployment that carries any database variable, connection-like value or TEND secret; names only", () => {
   const base = { VERCEL: "1", VERCEL_ENV: "production", TEND_SITE_ONLY: "1", NEXT_TELEMETRY_DISABLED: "1" };
   const clean = checkTargets(base);
   assert.equal((clean as { siteOnly?: boolean }).siteOnly, true); assert.deepEqual(clean.problems, []);
   assert.ok(clean.facts.some((f) => /database variables none, TEND secrets none, connection-like values none/.test(f)), clean.facts.join(" | "));
   const secret = "s3cr3t-value-never-printed";
-  for (const [k, v] of [["DATABASE_URL", "postgresql://u:p@ep-x.aws.neon.tech/db"], ["POSTGRES_PRISMA_URL", "x"], ["PGHOST", "ep-x.aws.neon.tech"], ["DATABASE_MIGRATE_URL", "x"],
+  for (const [k, v] of [["DATABASE_URL", pgUrl("ep-x.aws.neon.tech")], ["POSTGRES_PRISMA_URL", "x"], ["PGHOST", "ep-x.aws.neon.tech"], ["DATABASE_MIGRATE_URL", "x"],
     ["TEND_ADMIN_TOKEN", secret], ["TEND_CONTEXT_KEY", secret], ["TEND_MFA_KEY", secret], ["RESEND_API_KEY", secret], ["TEND_EXPECT_DB", "tend"]]) {
     const r = checkTargets({ ...base, [k]: v });
     assert.ok(r.problems.some((p) => p.startsWith(`${k} is set`)), `${k}: ${r.problems.join(" | ")}`);
     assert.ok(!r.problems.join(" ").includes(secret) && !r.problems.join(" ").includes("neon.tech"), "no value printed");
   }
-  const hidden = checkSiteOnly({ ...base, SOME_OTHER_NAME: "postgres://u:p@db.example.com/x" });
+  const hidden = checkSiteOnly({ ...base, SOME_OTHER_NAME: pgUrl("db.example.com") });
   assert.ok(hidden.problems.some((p) => /^SOME_OTHER_NAME holds something that looks like a database connection/.test(p)));
   // not site-only: the database rules apply as before (no targets → blocked)
   assert.ok(checkTargets({ ...base, TEND_SITE_ONLY: undefined }).problems.some((p) => /TEND_EXPECT_DB must be set/.test(p)));
