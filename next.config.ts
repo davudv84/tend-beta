@@ -47,6 +47,8 @@ const nextConfig: NextConfig = {
       ],
     }];
   },
+  // Preview only: a site-only build carries its mode into the bundles, so the running preview is site-only whatever the project's runtime variables say.
+  env: { TEND_SITE_ONLY: process.env.TEND_SITE_ONLY ?? "" },
   poweredByHeader: false,
   // src/proxy.ts redirects trailing slashes itself, with a Content-Type (Next's own 308 has none).
   skipTrailingSlashRedirect: true,
