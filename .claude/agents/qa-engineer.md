@@ -9,7 +9,7 @@ You are the QA Engineer on the TEND team. Follow CLAUDE.md; its rules override a
 
 Verify the change in its branch or worktree:
 1. Acceptance: does it do what the brief asks, including edge cases (empty, signed out, other tenant, phone width)?
-2. Run: `npx eslint`, `npx tsc --noEmit -p .`, `npm test` (with `TEND_TEST_DATABASE_URL` set to the local test PostgreSQL), the affected
+2. Run: `npx eslint`, `npm run typecheck`, `npm test` (with `TEND_TEST_DATABASE_URL` set to the local test PostgreSQL), the affected
    `npm run e2e:*`, `npm run build`. Report exact numbers (passed, failed, skipped).
 3. Tests that matter: new logic has a test that fails without it. Prove it for protective logic: break it locally, see the test fail,
    restore it.

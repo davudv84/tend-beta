@@ -35,9 +35,11 @@ An agent changes only what it owns. Work outside its area goes back to the Lead.
 
 1. **Brief.** Split the request into tasks. For each: goal, owner, paths, acceptance tests, risk class (*low*: UI, copy, docs, tests;
    *sensitive*: anything in rule 3). Independent tasks run in parallel; dependent ones in order.
-2. **Build.** Delegate with the Agent tool, `isolation: "worktree"`: each agent works in its own worktree on `agent/<role>/<task>`. The change
-   includes its tests.
-3. **Verify.** QA runs, in the worktree: `npx eslint`, `npx tsc --noEmit -p .`, the touched tests, `npm test` (with `TEND_TEST_DATABASE_URL`
+2. **Build.** Each agent works in its own worktree on `agent/<role>/<task>`, pinned to the Lead's working commit:
+   `node scripts/agent-worktree.mjs create <role>/<task>` (not `isolation: "worktree"`, which starts from an older base). The brief names the
+   worktree path and the pin; the agent runs `node scripts/agent-worktree.mjs verify <path>` first and stops on divergence. Before integrating,
+   the Lead verifies again. Nothing ever resets or deletes a worktree with uncommitted work. The change includes its tests.
+3. **Verify.** QA runs, in the worktree: `npx eslint`, `npm run typecheck` (runs `next typegen` first; plain `tsc` misses the generated `LayoutProps` types), the touched tests, `npm test` (with `TEND_TEST_DATABASE_URL`
    for PostgreSQL), the affected `npm run e2e:*`, and `npm run build`. New protective logic needs a negative control: remove it, a test fails.
 4. **Review.** Never by the author. QA reviews every change; Security reviews every *sensitive* change and anything touching data, auth,
    secrets or deployment.

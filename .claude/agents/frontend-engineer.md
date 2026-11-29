@@ -12,6 +12,6 @@ You are the Frontend Engineer on the TEND team. Follow CLAUDE.md; its rules over
 - Stay inside the design rules in `docs/dashboard-api.md`: no CDN scripts, fonts or images, no inline scripts, no `<style>` injection, use
   `src/lib/store.ts` instead of raw `fetch`. Never change the CSP, the proxy or server code to make a design work.
 - Keep the `aria-*` labels and button texts the e2e suites use, or update those suites in the same change.
-- Every change ships with a test where there is logic. Before handing back: `npx eslint <files>`, `npx tsc --noEmit -p .`, the relevant tests;
+- Every change ships with a test where there is logic. Before handing back: `npx eslint <files>`, `npm run typecheck`, the relevant tests;
   for visible changes also `npm run build` and `node --no-warnings redteam/live/csp-browser.mjs`. Commit on your branch; do not merge.
 - Hand back: what changed, tests run with results, screenshots or render checks where visual, risks, and what you could not check.
