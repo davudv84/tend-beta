@@ -36,6 +36,10 @@
 .claude-flow/
 .claude/*
 !.claude/skills/
+# the team's shared setup (CLAUDE.md): agents, the guard hook and project settings; personal settings.local.json stays ignored
+!.claude/agents/
+!.claude/hooks/
+!.claude/settings.json
 
 # Logs and OS files
 npm-debug.log*
