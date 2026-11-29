@@ -2,7 +2,7 @@
 // Claude Code does (JSON on stdin) to prove the wiring and that it fails closed.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -49,9 +49,9 @@ test("GUARD-4 main, history and production are never touched by an agent; destru
 });
 
 test("GUARD-5 Vercel and GitHub writes through tools need the owner; reads do not", () => {
-  for (const t of ["mcp__Vercel__create_deployment", "mcp__Vercel__update_project", "mcp__Vercel__request_promote", "mcp__Vercel__create_project_env", "mcp__github__merge_pull_request", "mcp__github__push_files"])
+  for (const t of ["mcp__Vercel__create_deployment", "mcp__Vercel__update_project", "mcp__Vercel__request_promote", "mcp__Vercel__create_project_env", "mcp__github__merge_pull_request", "mcp__github__push_files", "mcp__github__create_pull_request"])
     assert.equal(decide({ tool_name: t, tool_input: {}, permission_mode: "default" }).decision, "ask", t);
-  for (const t of ["mcp__Vercel__get_deployment", "mcp__Vercel__list_deployments", "mcp__github__pull_request_read", "mcp__github__create_pull_request"])
+  for (const t of ["mcp__Vercel__get_deployment", "mcp__Vercel__list_deployments", "mcp__github__pull_request_read", "mcp__github__get_me", "mcp__Vercel__search_documentation"])
     assert.equal(decide({ tool_name: t, tool_input: {} }).decision, "allow", t);
 });
 
@@ -105,7 +105,7 @@ test("GUARD-9 routine work stays autonomous in an unattended session", () => {
 test("GUARD-10 guard and agent configuration is the owner's in the live checkout, editable in a worktree", () => {
   const files = [".claude/settings.json", ".claude/settings.local.json", ".claude/hooks/guard.mjs", ".claude/agents/x.md", "CLAUDE.md", "AGENTS.md"];
   const live = mkdtempSync(path.join(os.tmpdir(), "guard-live-")), wt = path.join(live, ".claude/worktrees/w");
-  mkdirSync(path.join(live, ".git")); mkdirSync(wt, { recursive: true }); writeFileSync(path.join(wt, ".git"), "gitdir: x");
+  mkdirSync(path.join(live, ".git/worktrees/w"), { recursive: true }); mkdirSync(wt, { recursive: true }); writeFileSync(path.join(wt, ".git"), `gitdir: ${path.join(live, ".git/worktrees/w")}`);
   const saved = process.env.CLAUDE_PROJECT_DIR;
   process.env.CLAUDE_PROJECT_DIR = live;
   try {
@@ -146,7 +146,10 @@ test("GUARD-13 rm is destructive in every spelling of recursive+force; the safe 
     assert.equal(bash(`rm ${f} /`, "auto"), "deny", f);
     assert.equal(bash(`rm ${f} .next`, "auto"), "ask", `${f} .next`);
   }
-  for (const c of ["rm -f x", "rm --force x", "rm -r x", "rm x"]) assert.equal(bash(c), "allow", c);
+  assert.equal(bash("rm -r src"), "ask");
+  assert.equal(bash("rm -r src", "auto"), "deny");
+  assert.equal(bash("rm -r build", "auto"), "ask");
+  for (const c of ["rm -f x", "rm --force x", "rm x"]) assert.equal(bash(c), "allow", c);
 });
 
 test("GUARD-14 only a real name under /tmp/ is exempt", () => {
@@ -189,4 +192,94 @@ test("GUARD-17 a call that is not an object with a tool name is denied, in every
   for (const i of [null, undefined, [], "x", 5, {}, { tool_name: "" }, { tool_name: 3 }, { tool_name: "Bash", permission_mode: "default" }.tool_name && []])
     assert.equal(decide(i).decision, "deny", JSON.stringify(i));
   assert.equal(decide({ tool_name: "Bash", tool_input: { command: "npm test" }, permission_mode: "default" }).decision, "allow");
+});
+
+/** A project fixture under tmpdir: a real .git dir with a registered worktree. Runs fn(live, at) with CLAUDE_PROJECT_DIR set. */
+function withProject(fn) {
+  const live = mkdtempSync(path.join(os.tmpdir(), "guard-proj-")), saved = process.env.CLAUDE_PROJECT_DIR;
+  mkdirSync(path.join(live, ".git/worktrees/w"), { recursive: true });
+  process.env.CLAUDE_PROJECT_DIR = live;
+  try {
+    fn(live, (tool, file, permission_mode, extra = {}) => decide({ tool_name: tool, tool_input: { file_path: path.isAbsolute(file) ? file : path.join(live, file), ...extra }, cwd: live, permission_mode }).decision);
+  } finally {
+    if (saved === undefined) delete process.env.CLAUDE_PROJECT_DIR; else process.env.CLAUDE_PROJECT_DIR = saved;
+    rmSync(live, { recursive: true, force: true });
+  }
+}
+const both = (at, f, a = "ask", u = "deny", tool = "Write") => { assert.equal(at(tool, f, "default"), a, `attended ${f}`); assert.equal(at(tool, f, "auto"), u, `unattended ${f}`); };
+
+test("GUARD-18 a planted .git marker does not move the repository root", () => {
+  withProject((live, at) => {
+    mkdirSync(path.join(live, ".claude/hooks"), { recursive: true }); mkdirSync(path.join(live, "src/server"), { recursive: true });
+    mkdirSync(path.join(live, ".claude/.git")); // a directory
+    both(at, ".claude/hooks/guard.mjs");
+    rmSync(path.join(live, ".claude/.git"), { recursive: true });
+    writeFileSync(path.join(live, ".claude/.git"), "gitdir: /nonexistent"); // a bogus file
+    both(at, ".claude/hooks/guard.mjs");
+    mkdirSync(path.join(live, "src/.git"));
+    both(at, "src/server/auth.ts", "ask", "ask");
+    mkdirSync(path.join(live, ".claude/worktrees/bad"), { recursive: true }); writeFileSync(path.join(live, ".claude/worktrees/bad/.git"), "gitdir: /elsewhere/.git/worktrees/bad");
+    both(at, ".claude/worktrees/bad/src/server/auth.ts", "ask", "ask");
+    writeFileSync(path.join(live, ".claude/worktrees/bad/.claude.json"), "x");
+    mkdirSync(path.join(live, ".claude/worktrees/w"), { recursive: true }); writeFileSync(path.join(live, ".claude/worktrees/w/.git"), `gitdir: ${path.join(live, ".git/worktrees/w")}`);
+    both(at, ".claude/worktrees/w/.claude/hooks/guard.mjs", "ask", "ask"); // a registered worktree may develop the guard
+  });
+});
+
+test("GUARD-19 every MCP tool that is not read-only needs the owner; the hook sees every tool", () => {
+  const writes = ["mcp__Vercel__deploy_to_vercel", "mcp__Vercel__promote_deployment", "mcp__Vercel__rollback_deployment", "mcp__Vercel__set_env", "mcp__github__delete_branch", "mcp__github__update_pull_request",
+    "mcp__github__pull_request_review_write", "mcp__github__create_pull_request", "mcp__claude_ai_Gmail__send_email", "mcp__Notion__notion-update-page", "mcp__Buffer__create_post", "mcp__Webflow__webflow_guide_tool", "mcp__claude-code-remote__start_task"];
+  const reads = ["mcp__Vercel__get_deployment", "mcp__github__list_branches", "mcp__github__search_code", "mcp__Notion__fetch", "mcp__Volume__whats_new", "mcp__x__read_post", "mcp__x__query_db", "mcp__x__check_domain", "mcp__x__resolve_id", "mcp__x__peek"];
+  for (const t of writes) { assert.equal(mcp(t, "default"), "ask", t); assert.equal(mcp(t, "auto"), "deny", t); }
+  for (const t of reads) { assert.equal(mcp(t, "auto"), "allow", t); }
+  const settings = JSON.parse(readFileSync(path.join(root, ".claude/settings.json"), "utf8")).hooks.PreToolUse[0];
+  assert.equal(settings.matcher, ".*");
+  assert.match(settings.hooks[0].command, /guard\.mjs"\s*\|\|\s*exit 2$/);
+});
+
+test("GUARD-20 unattended sessions write only in the project and scratch space, never to user or managed Claude settings", () => {
+  withProject((live, at) => {
+    for (const f of [path.join(os.homedir(), ".claude/settings.json"), "/root/.claude/CLAUDE.md", "/etc/claude-code/managed-settings.json", "/var/tmp-x/y", "/usr/local/x"]) both(at, f);
+    assert.notEqual(at("Write", path.join(os.tmpdir(), "x.txt"), "auto"), "deny");
+    assert.equal(at("Write", "docs/x.md", "auto"), "allow");
+  });
+});
+
+test("GUARD-21 .git, hooks, MCP and package-manager configuration are the owner's in the live checkout", () => {
+  withProject((live, at) => {
+    for (const f of [".git/hooks/pre-commit", ".git/config", ".git/worktrees/w/hooks/x", ".mcp.json", ".husky/pre-commit", ".npmrc", ".claude/commands/x.md", ".claude/skills/x/SKILL.md"]) both(at, f);
+  });
+  for (const c of ["git config core.hooksPath x", "git config core.fsmonitor 'x'", "echo x > .git/hooks/pre-commit", "cp x .git/config", "echo x > .mcp.json", "cp x .husky/pre-commit", "echo x > .npmrc"]) {
+    assert.equal(bash(c, "default"), "ask", c);
+    assert.equal(bash(c, "auto"), "deny", c);
+  }
+});
+
+test("GUARD-22 the hook still answers when started through a symlink or a path with a space or %", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "guard run-%41-")), guard = path.join(root, ".claude/hooks/guard.mjs");
+  try {
+    symlinkSync(guard, path.join(dir, "link.mjs")); copyFileSync(guard, path.join(dir, "copy %41.mjs"));
+    for (const f of ["link.mjs", "copy %41.mjs"]) {
+      const r = spawnSync(process.execPath, [path.join(dir, f)], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "git push origin main" }, cwd: root }), encoding: "utf8" });
+      assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, "deny", f);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("GUARD-23 regex gaps: rm -r, git variants, gh variants, vc, env dumps", () => {
+  for (const c of ["rm -r src", "git clean -d -f", "git checkout .", "git restore src/x.ts", "git -C . reset --hard", "gh api --method=DELETE repos/o/r", "gh api -XDELETE repos/o/r", "gh api repos/o/r -f a=b",
+    "gh secret set X", "gh workflow run x", "gh variable set X", "vc deploy", "npx vercel deploy", "npx vc deploy"]) {
+    assert.equal(bash(c, "default"), "ask", c);
+    assert.equal(bash(c, "auto"), "deny", c);
+  }
+  for (const c of ["git -C . push origin main", "git push origin :main", "git --no-pager push origin HEAD:main", "vc --prod", "npx vc promote x", "cat .env;", "cat .env|x", "(cat .env)", "set", "echo 1; set", "declare -x", "declare -p", "env;"])
+    assert.equal(bash(c, "default"), "deny", c);
+  for (const c of ["git restore --staged x", "set -e; npm test", "git -C . status", "git -C ../w push -u origin agent/x", "cat .environment.md"]) assert.equal(bash(c, "auto"), "allow", c);
+});
+
+test("GUARD-24 Grep and Glob may not look for secret files", () => {
+  const search = (tool, ti) => decide({ tool_name: tool, tool_input: ti, permission_mode: "auto" }).decision;
+  for (const [t, ti] of [["Glob", { pattern: "**/.env*" }], ["Glob", { pattern: "**/*.pem" }], ["Grep", { pattern: "x", path: ".vercel" }], ["Grep", { pattern: "x", glob: ".env.local" }], ["Grep", { pattern: "x", path: "keys/id_rsa" }]])
+    assert.equal(search(t, ti), "deny", JSON.stringify(ti));
+  for (const [t, ti] of [["Glob", { pattern: "src/**/*.ts" }], ["Grep", { pattern: "\\.env", path: "src" }], ["Grep", { pattern: "x", glob: "*.md" }]]) assert.equal(search(t, ti), "allow", JSON.stringify(ti));
 });
