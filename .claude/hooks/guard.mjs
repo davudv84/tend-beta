@@ -98,20 +98,19 @@ function farOutside(p, cwd) {
 
 const G = String.raw`\bgit\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*`; // git, with options such as -C <dir> before the subcommand
 const git = (re, flags) => new RegExp(G + re.source, flags);
-// Command position: at the start or after ; & | (, past any wrappers and assignments (FOO=1, env, sudo, time, nohup, xargs ...), or after npx/dlx/exec.
-const PRE = String.raw`(?:(?:^|[;&|(])\s*(?:(?:[A-Za-z_]\w*=\S*|env(?:\s+(?:-[uCS]\s+\S+|-\S+|\S+=\S*))*|sudo(?:\s+-\S+(?:\s+\d+)?)*|doas|time|nohup|nice(?:\s+-n\s*\d+|\s+-\d+)?|timeout\s+\S+|command|exec|builtin|xargs(?:\s+-\S+(?:\s+\d+)?)*|stdbuf(?:\s+-\S+(?:\s+\d+)?)*|ionice(?:\s+-\S+(?:\s+\d+)?)*|setsid)\s+)*|\b(?:npx|bunx|pnpx|pnpm\s+dlx|yarn\s+dlx|npm\s+exec)\s+(?:-\S+\s+)*)`;
-const VC = PRE + String.raw`(?:vercel|vc)(?![\w.:-])`;
-// Production subcommands are denied wherever the word vercel/vc appears with them: a false positive is fine, a miss is not.
-const VC_WORD = String.raw`(?<![\w./-])(?:vercel|vc)(?![\w.:-])`;
+// The word vercel/vc anywhere (also after a path: node_modules/.bin/vercel), never vercel.json, *.vercel.app, .vercelignore. Position-free on purpose:
+// wrappers and assignments (sudo, FOO=1, xargs ...) cannot hide it. False positives (echo vercel) are accepted.
+const VC_WORD = String.raw`(?<![\w.-])(?:vercel|vc)(?![\w.:-])`;
+const VC_FLAGS = String.raw`(?:--prod\b|--target[=\s]+production\b|\bpromote\b|\brollback\b|\balias\b|\benv\s+(?:pull|add|rm)\b)`;
 // A token that starts with ... : after start, space, quote, / < = (
 const TOKEN = String.raw`(?:^|[\s"'/<=({,])`;
 const BASH_DENY = [
   [git(/push\b[^|;&]*\s(\+?(refs\/heads\/)?(main|master)\b|\S*:(refs\/heads\/)?(main|master)\b)/), "pushing to main is never done by an agent: open a pull request"],
   [git(/push\b[^|;&]*\s(--force\b|--force-with-lease\b|-[a-z]*[fd][a-z]*(?=\s|$)|--mirror\b|--delete\b|--all\b|:[^\s:]|\+\S)/), "force push, mirror, --all and remote deletes are not allowed"],
-  [new RegExp(String.raw`${VC_WORD}[^|;&]*(--prod\b|\bpromote\b|\brollback\b|\balias\b|\benv\s+(pull|add|rm)\b)`), "production deploys and Vercel environment changes need the owner"],
-  [new RegExp(String.raw`${TOKEN}(\.env(?!\w)(?!\.(example|sample|template)(?![\w-]))|\.(?:[\[{]|e[^\s"']{0,2}[*?\[{])|id_(?:rsa|ed25519|ecdsa|dsa|[^\s"'/]{0,3}[*?\[{])|\.vercel(?![\w.-])|\.(?:credentials\.json|netrc|pgpass|npmrc|git-credentials)(?![\w-])|\.config\/gh\/hosts\.yml|\.docker\/config\.json|\.aws\/credentials)|\.pem(?![\w-])`), "secret files (.env*, .vercel/, *.pem, ssh keys) are not read from the shell"],
+  [new RegExp(String.raw`${VC_WORD}[^|;&]*${VC_FLAGS}|${VC_FLAGS}[^|;&]*${VC_WORD}`), "production deploys and Vercel environment changes need the owner"],
+  [new RegExp(String.raw`${TOKEN}(\.env(?!\w)(?!\.(example|sample|template)(?![\w-]))|\.(?:[\[{]|e[^\s"']{0,2}[*?\[{])|id_(?:rsa|ed25519|ecdsa|dsa|[^\s"'/]{0,3}[*?\[{])|\.vercel(?![\w.-])|\.(?:credentials\.json|netrc|pgpass|npmrc|git-credentials)(?![\w-])|\.config\/gh\/hosts\.yml|\.docker\/config\.json|\.aws\/credentials|\.n[?*]trc|\.git-cred[\w.-]*[*?]|\.aws\/cred[\w.-]*[*?]|\.config\/gh\/h[\w.-]*[*?]|i[?*]_rsa|\.cred[\w.-]*[*?])|\.pem(?![\w-])`), "secret files (.env*, .vercel/, *.pem, ssh keys) are not read from the shell"],
   [/\bgh\s+auth\s+(token\b|status\b[^|;&]*\s-[a-z]*t[a-z]*(?=\s|$))|--show-token\b/, "this prints a credential"],
-  [new RegExp(String.raw`${PRE}(print` + String.raw`env|env(\s+-[0iu]\S*)*)\s*($|[|;&)])|\bexport\s+-p\b|\b(declare|typeset)\s+-[a-z]*[xp]|${PRE}(set|export)\s*($|[;&|)])|\bcompgen\s+-[a-z]*v|\/proc\/[^\s]*\/environ|\b(node|nodejs|bun|deno)\b[^|;&]*\s-[a-z]*[ep]\b[^|&]*process\.env(?![\w.\[])|\bpython3?\b[^|;&]*\s-c\b[^|&]*os\.environ(?!\[|\.get\b)`), "dumping the environment can print secrets"],
+  [new RegExp(String.raw`(?<![\w.-])(?:print` + String.raw`env|env)(?:\s+(?:-[uCS]\s+\S+|-\S*))*\s*(?=$|[|;&)}\n\x60])|\bexport\s+-p\b|\b(declare|typeset)\s+-[a-z]*[xp]|(?<![\w.-])(set|export)\s*(?=$|[;&|)}\n\x60])|\bcompgen\s+-[a-z]*v|\/proc\/[^\s]*\/environ|\b(node|nodejs|bun|deno)\b[^|;&]*\s-[a-z]*[ep]\b[^|&]*process\.env(?![\w.\[])|\bpython3?\b[^|;&]*\s-c\b[^|&]*os\.environ(?!\[|\.get\b)`), "dumping the environment can print secrets"],
 ];
 const BASH_ASK = [
   [git(/(merge|rebase|cherry-pick)\b/), "merging or rewriting history: confirm the target is not main"],
@@ -120,8 +119,8 @@ const BASH_ASK = [
   [/\b(drop\s+(table|database|schema|role|owned)|truncate\s+table|delete\s+from|alter\s+role|grant\s|revoke\s)/i, "database write or permission change", true],
   [/\b(psql|pg_dump|pg_restore|pg_ctl)\b|postgres(ql)?:\/\/(?![^/@\s]*@?(127\.0\.0\.1|localhost)[:/])/, "database command: confirm it targets a local test server, never production", true],
   [/\bgh\s+(pr\s+merge|api\b[^|;&]*((-X|--method)[\s=]*(PUT|POST|PATCH|DELETE)|\s(-f|-F|--field|--raw-field|--input)\b))|\bgh\s+(release|secret|variable|workflow\s+run|repo\s+(delete|edit))/i, "GitHub write: merges, settings and releases need the owner", true],
-  [new RegExp(String.raw`${VC}`), "Vercel CLI: deployments need the owner", true],
-  [git(/(commit\b[^|;&]*\s-[a-z]*n[a-z]*(?=\s|$)|\S+[^|;&]*\s--no-verify\b)/), "skipping hooks is not allowed", true, true],
+  [new RegExp(VC_WORD), "Vercel CLI: deployments need the owner", true],
+  [git(/(commit\b[^|;&]*\s-[a-z]*n[a-z]*(?=\s|$)|\S+[^|;&]*\s--no-verify\b)/), "skipping hooks is not allowed", true, true], // tested on `flagsOnly`
   [/\bgit\b[^|;&]*\s(-c\s*|--config-env[=\s])(core\.(hooksPath|fsmonitor|sshCommand)|alias\.[^\s=]*=!)|\bgit\b[^|;&]*\s--config-env[=\s]alias\.|\bGIT_CONFIG_(PARAMETERS|COUNT|KEY_\w*|VALUE_\w*)=/i, "git config on the command line can run arbitrary commands", true],
   [/\bnpm\s+(install|i|add|uninstall|remove|update)\b(?!\s*$)|\bnpm\s+publish\b/, "dependency change: package.json is security-sensitive"],
 ];
@@ -130,6 +129,8 @@ const MCP_READ = /^((get|list|search|read|fetch|query|view|count|aggregate|descr
 /** A write verb as a whole word anywhere in the name wins, even after a read prefix (get_and_delete). */
 const MCP_WRITE = /^run[_-]|(^|[_-])(delete|create|update|merge|send|deploy|purge|drop|pop|reset|mark|set|add|remove|cancel|promote|rollback|write|push|trigger|rerun|publish|upload|archive|edit|trash|schedule|save|move|rename|share|insert|patch|modify|apply|exec|execute|import|approve|invite|submit|restore|upsert|replace|clear|start|stop)([_-]|$)|(^|[_-])(?<!^(get|read|view)[_-])post([_-]|$)/;
 /** Secrets named in a Grep/Glob path or glob. */
+/** Directories that hold credentials: no Grep/Glob under them (the project's own .claude is fine, ~/.claude is not). */
+const SECRET_DIR = /(^|\/)(\.(aws|docker|ssh|vercel)|\.config\/gh)(\/|$)/;
 const SECRET_GLOB = /(^|\/)(\.env(?!\.(example|sample|template)$)|\.(?:[*?\[{]|e[^\s/]{0,2}[*?\[{])|\.vercel(\/|$)|[^/]*\.pem|id_[a-z0-9*]+|\.credentials\.json|\.config\/gh\/hosts\.yml|\.git-credentials|\.netrc|\.pgpass|\.npmrc|\.docker\/config\.json|\.aws\/credentials)|[{,]env[,}]|\*\.env|\{[^}]*\.env/i;
 
 /** The decision for one PreToolUse input: { decision: "deny" | "ask" | "allow", why }. */
@@ -156,10 +157,12 @@ export function decide(input) {
   }
   if (tool === "Bash") {
     const cmd = String(ti.command ?? ""), norm = cmd.replace(/\$(?=["'])|["'\\]/g, ""); // quotes and backslashes must not hide a word: git push origin "main"
-    const hit = (re) => re.test(cmd) || re.test(norm), unquoted = cmd.replace(/"[^"]*"|'[^']*'/g, '""'); // -n inside a commit message is not the flag
+    // Only the text of -m/--message/-F is blanked (a -n inside a message is not the flag); everything else is checked with quotes stripped.
+    const flagsOnly = cmd.replace(/(\s(?:-[a-zA-Z]*[mF]|--message|--file)(?:=|\s*))("[^"]*"|'[^']*'|\S+)/g, '$1""').replace(/["'\\]/g, "");
+    const hit = (re) => re.test(cmd) || re.test(norm);
     for (const [re, why] of BASH_DENY) if (hit(re)) return deny(why);
     let first;
-    for (const [re, why, crit, unq] of BASH_ASK) if (unq ? re.test(unquoted) : hit(re)) {
+    for (const [re, why, crit, unq] of BASH_ASK) if (unq ? re.test(flagsOnly) : hit(re)) {
       if (!attended(input) && (typeof crit === "function" ? crit(cmd) : crit)) return deny(NEEDS_OWNER + why);
       first ??= ask(why);
     }
@@ -168,7 +171,10 @@ export function decide(input) {
   }
   if (tool === "Grep" || tool === "Glob") {
     const named = [ti.path, ti.glob, tool === "Glob" && ti.pattern].filter((x) => typeof x === "string");
-    return named.some((x) => SECRET_GLOB.test(x)) ? deny("searching for secret files is not allowed") : { decision: "allow" };
+    const dirs = typeof ti.path === "string" ? [ti.path, path.resolve(cwd, ti.path), realAbs(path.resolve(cwd, ti.path)) ?? ""] : [];
+    const home = [...new Set([os.homedir(), "/root"])].map((h) => `${h}/.claude`);
+    if (named.some((x) => SECRET_GLOB.test(x)) || dirs.some((d) => SECRET_DIR.test(d) || home.some((h) => inside(d, h)) || /^(~|\$HOME|\$\{HOME\})\/\.claude(\/|$)/.test(d))) return deny("searching for secret files is not allowed");
+    return { decision: "allow" };
   }
   const mcp = /^mcp__.+?__(.*)$/.exec(tool);
   if (mcp && (MCP_WRITE.test(mcp[1]) || !MCP_READ.test(mcp[1]))) return attended(input) ? ask(`${tool} may change something outside this repository: the owner approves`) : deny(NEEDS_OWNER + `${tool} is not a read-only tool`);

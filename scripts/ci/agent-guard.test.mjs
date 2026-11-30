@@ -336,7 +336,8 @@ test("GUARD-31 MCP: read verbs are whole words, and a write verb anywhere in the
 test("GUARD-32 vc is a command, not a word", () => {
   askDeny(["vc deploy", "echo 1; vc deploy", "a && vc deploy", "a || vc deploy", "npx vc deploy", "npx -y vc deploy"]);
   all(["vc --prod", "npx vc promote x"], "deny");
-  all(["echo vc", "grep -r vc src", "npm run vc:check"], "allow");
+  all(["npm run vc:check"], "allow");
+  askDeny(["echo vc", "grep -r vc src"]); // accepted false positives: the word anywhere
 });
 
 test("GUARD-33 only a registered worktree is its own root; a fake gitdir is not", () => {
@@ -402,11 +403,12 @@ test("GUARD-39 shell globs that reach secrets", () => {
 
 test("GUARD-40 env dumps match in command position only", () => {
   all(["env -0", "env -i", "typeset -x", "typeset -p", "a; env", "a | env"], "deny");
-  all(["git log | grep env", "env -u VERCEL npm run build", "echo env", "grep -r env src"], "allow");
+  all(["env -u VERCEL npm run build", "grep -r env src", "env NODE_ENV=test node x.mjs", "env FOO=1 ls"], "allow");
 });
 
 test("GUARD-41 vercel is a command, not a word or a host name", () => {
-  all(["curl https://tend-beta.vercel.app/x", "echo vercel", "npm run beta:live -- t1=https://tend-beta.vercel.app", "grep -r vercel docs"], "allow");
+  all(["curl https://tend-beta.vercel.app/x", "npm run beta:live -- t1=https://tend-beta.vercel.app", "cat vercel.json", "cat .vercelignore"], "allow");
+  askDeny(["echo vercel", "grep vercel package.json"]); // accepted false positives
   askDeny(["vercel deploy", "echo 1; vercel deploy", "npx vercel deploy", "bunx vercel deploy", "pnpm dlx vercel deploy", "npm exec vercel deploy"]);
   all(["npx vercel --prod", "bunx vercel --prod"], "deny");
 });
@@ -437,5 +439,31 @@ test("GUARD-44 wrappers, assignments and env prefixes do not hide vercel, vc, th
     all([`${pre}gh auth token`, `${pre}git push origin main`], "deny");
     askDeny([`${pre}git commit -n -m x`]);
   }
-  all(["curl https://tend-beta.vercel.app/x", "echo vercel", "npm run beta:live -- t1=https://tend-beta.vercel.app", "echo vc", "grep -r vc src", "git log | grep env"], "allow");
+  all(["curl https://tend-beta.vercel.app/x", "npm run beta:live -- t1=https://tend-beta.vercel.app"], "allow");
+});
+
+test("GUARD-45 vercel and vc match as a word anywhere, also behind a path; --target production is a production deploy", () => {
+  askDeny(["./node_modules/.bin/vercel deploy", "/usr/local/bin/vercel deploy", "xargs -a x vercel", "FOO=1 vc", "echo vercel"]);
+  all(["vercel deploy --target=production", "vercel --target production", "./node_modules/.bin/vercel --prod", "/usr/local/bin/vc promote x", "npx --prod vercel"], "deny");
+  all(["cat vercel.json", "curl https://x.vercel.app/y", "ls .vercelignore"], "allow");
+});
+
+test("GUARD-46 the environment dump is matched anywhere, with flags only; commands with arguments are fine", () => {
+  all(["/usr/bin/env", "busybox env", "bash -c env", "bash -c 'env'", "eval env", "echo x\nenv", "env -0", "env -i", "env -u X", "env --null", "env --", "env -S", "ls | grep env", "git log | grep env", "(env)", "{ env; }", "printenv", "/usr/bin/printenv", "`env`", "env\nls", "{ env }", "x=$(env)", "bash -c set", "sh -c export"], "deny");
+  all(["env FOO=1 ls", "env NODE_ENV=test node x.mjs", "grep -e env src", "grep -r env src", "env -u VERCEL npm run build"], "allow");
+});
+
+test("GUARD-47 commit -n and --no-verify: only the message text is blanked", () => {
+  askDeny(["git commit -m x \"--no-verify\"", "git commit '-n' -m x", "git commit --no-\"verify\" -m x", "git commit -\"n\" -m x", "git push \"--no-verify\"", "git commit -m x -n", "git commit -nm x"]);
+  for (const c of ["git commit -m \"fix -n flag\"", "git commit -m 'use --no-verify never'", "git commit --message=\"-n\"", "git commit -F msg.txt"]) assert.equal(bash(c, "auto"), "allow", c);
+});
+
+test("GUARD-48 Grep and Glob may not look under credential directories; the project's .claude is fine", () => {
+  const search = (tool, ti) => decide({ tool_name: tool, tool_input: ti, cwd: root, permission_mode: "auto" }).decision;
+  for (const d of [".aws", "~/.aws/x", ".config/gh", "/root/.docker", "x/.ssh/y", ".vercel", "~/.claude", "/root/.claude/projects", path.join(os.homedir(), ".claude")]) for (const tool of ["Grep", "Glob"]) assert.equal(search(tool, { pattern: "x", path: d }), "deny", `${tool} ${d}`);
+  for (const tool of ["Grep", "Glob"]) for (const d of [".claude", "src", ".config"]) assert.equal(search(tool, { pattern: "x", path: d }), "allow", `${tool} ${d}`);
+});
+
+test("GUARD-49 shell globs of credential file names", () => {
+  all(["cat .n?trc", "cat ~/.git-cred*", "cat ~/.aws/cred*", "cat ~/.config/gh/h*", "cat ~/.ssh/i?_rsa", "cat ~/.cred*"], "deny");
 });
