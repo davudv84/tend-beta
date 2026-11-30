@@ -31,9 +31,14 @@ test("test gate: fails on an unlisted skip, a failure, a cancellation, a todo, t
 });
 
 // The run that ate 45 minutes: a test file whose process never ended. With --test-timeout the gate must stop it, fail, and name it.
-test("test gate: a test that never resolves, or a test file that never exits, fails the gate by name within the timeout", () => {
+test("test gate: a test that never resolves, or a test file that never exits, fails the gate by name within the timeout", (t) => {
+  // every process started here has the fixture directory in its command line: none may outlive the gate, and none outlives this test
+  const left = () => spawnSync("pgrep", ["-f", dir], { encoding: "utf8" }).stdout.trim();
+  t.after(() => spawnSync("pkill", ["-KILL", "-f", dir]));
   const hang = file("hang.test.mjs", 'import test from "node:test";\ntest("never resolves", () => new Promise(() => setInterval(() => {}, 1000)));\n');
-  const leak = file("leak.test.mjs", 'import test from "node:test";\ntest("passes but leaves a handle open", () => { setInterval(() => {}, 1000); });\n');
+  // like a test that starts a server and never stops it: the server outlives a killed test file unless the gate kills the process group
+  const leak = file("leak.test.mjs", 'import test from "node:test";\nimport { spawn } from "node:child_process";\n' +
+    'test("passes but leaves a server running", () => { spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", import.meta.filename], { stdio: "ignore" }); });\n');
   // killed after 30 s if the gate itself hangs: status null, which fails the assertions
   const env = { ...process.env }; delete env.NODE_TEST_CONTEXT; // run it top-level, not as a child of this test run
   const gateRun = (args) => spawnSync(process.execPath, [path.join(import.meta.dirname, "test-gate.mjs"), "--files", ...args],
@@ -44,6 +49,7 @@ test("test gate: a test that never resolves, or a test file that never exits, fa
     assert.equal(r.status, 1, `${path.basename(f)}: the gate fails (status ${r.status}, signal ${r.signal})`);
     assert.match(r.stderr, /timed out after 500 ms: ".*(hang|leak)/, `${path.basename(f)}: the stopped test is named`);
     assert.ok(Date.now() - started < 20_000, "and it stops near the timeout, not at the job's");
+    assert.equal(left(), "", "and leaves no test process running");
   }
   assert.equal(gateRun([hang, "--test-timeout", "0"]).status, 1, "a zero or missing timeout is refused, not ignored");
   assert.equal(gateRun([hang, "--test-timeout"]).status, 1);

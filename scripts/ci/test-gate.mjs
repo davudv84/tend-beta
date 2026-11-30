@@ -12,7 +12,7 @@
 //   --test-timeout <ms>  passed to the runner: a test (with process isolation, also a test file whose process never exits) that runs longer is
 //                        stopped and fails the gate by name, instead of hanging until the job's timeout
 // Exit 0 only when all of that holds. Used by .github/workflows/security.yml; runs locally the same way:  npm run test:gate
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -42,23 +42,50 @@ const withTap = files
   : cmd.replace(/--test\b/, runnerFlags);
 if (files && !files.trim()) { console.error("test-gate: --files was given an empty list."); process.exit(1); }
 
-let tap = "", code = 0;
+// Watchdog (with --test-timeout): Node 24 does not stop a test file whose process never exits, so the gate does, without the runner's help.
+// A healthy run reports at least one test per --test-timeout; after that plus GRACE_MS with no output, the gate kills the test-file processes,
+// so the runner reports each by name and flushes what it holds back, then kills the whole process group. Not --test-force-exit: that would
+// let a file with a leaked handle pass.
+const GRACE_MS = 10_000;
+let tap = "", code = 0, stalled = false;
 if (arg("--tap")) tap = readFileSync(arg("--tap"), "utf8");
 else {
-  const child = spawn(withTap, { cwd: root, shell: true, stdio: ["ignore", "pipe", "inherit"], env: process.env });
-  child.stdout.on("data", (b) => { tap += b; process.stdout.write(b); });
+  // detached: its own process group, so the runner, the test files and anything they started can be killed together
+  const child = spawn(withTap, { cwd: root, shell: true, detached: true, stdio: ["ignore", "pipe", "inherit"], env: process.env });
+  const killGroup = () => { try { process.kill(-child.pid, "SIGKILL"); } catch { /* already gone */ } };
+  for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(sig, () => { killGroup(); process.exit(1); });
+  const ps = (args) => spawnSync("ps", args, { encoding: "utf8" }).stdout ?? "";
+  const childrenOf = (pid) => ps(["-A", "-o", "pid=,ppid="]).trim().split("\n").map((l) => l.trim().split(/\s+/).map(Number)).filter(([, pp]) => pp === pid).map(([p]) => p);
+  let idle;
+  const arm = () => {
+    if (!timeout) return;
+    clearTimeout(idle);
+    idle = setTimeout(() => {
+      stalled = true;
+      // the shell may have exec'd the runner (child.pid is node) or not (the runner is its child)
+      const runner = /node/.test(ps(["-o", "comm=", "-p", String(child.pid)])) ? child.pid : childrenOf(child.pid)[0];
+      for (const p of runner ? childrenOf(runner) : []) try { process.kill(p, "SIGKILL"); } catch { /* already gone */ }
+      setTimeout(killGroup, GRACE_MS).unref(); // the runner did not finish its report either
+    }, Number(timeout) + GRACE_MS);
+  };
+  arm();
+  child.stdout.on("data", (b) => { tap += b; process.stdout.write(b); if (!stalled) arm(); });
   code = await new Promise((r) => child.on("close", r));
+  clearTimeout(idle);
+  killGroup(); // whatever a test file left running
 }
 
 const total = (name) => Number(new RegExp(`^# ${name} (\\d+)$`, "m").exec(tap)?.[1] ?? NaN);
 const counts = { tests: total("tests"), pass: total("pass"), fail: total("fail"), cancelled: total("cancelled"), skipped: total("skipped"), todo: total("todo") };
 const skips = [...tap.matchAll(/^\s*ok \d+ - (.*?) # SKIP\s*(.*)$/gm)].map((m) => ({ name: m[1], reason: m[2].trim() }));
-// Node reports a stopped test as cancelled or failed depending on where the limit hit; either fails, and the name is listed here.
+// Node reports a stopped test as cancelled or failed depending on where the limit hit; either fails, and the name is listed here, as is each
+// test file the watchdog killed (the runner reports it with that signal).
 const timedOut = [];
+let last = "";
 for (let name = "", lines = tap.split("\n"), i = 0; i < lines.length; i++) {
-  const m = /^\s*not ok \d+ - (.*)$/.exec(lines[i]);
-  if (m) name = m[1];
-  else if (/^\s*failureType: 'testTimeoutFailure'$/.test(lines[i])) timedOut.push(name);
+  const m = /^\s*(?:not )?ok \d+ - (.*)$/.exec(lines[i]);
+  if (m) last = name = m[1];
+  else if (/^\s*failureType: 'testTimeoutFailure'$/.test(lines[i]) || (stalled && /^\s*signal: 'SIGKILL'$/.test(lines[i]))) timedOut.push(name);
 }
 const allowed = (reason) => policy.allowedSkips.some((a) => reason === a.reason) || (allowDbSkip && DB_SKIP.test(reason));
 const problems = [];
@@ -66,6 +93,7 @@ if (Object.values(counts).some(Number.isNaN)) problems.push("could not read the 
 if (counts.fail > 0) problems.push(`${counts.fail} failed`);
 if (counts.cancelled > 0) problems.push(`${counts.cancelled} cancelled`);
 for (const t of timedOut) problems.push(`timed out after ${timeout ?? "the runner's limit"} ms: "${t}"`);
+if (stalled) problems.push(`no test output for ${Number(timeout) + GRACE_MS} ms: the gate stopped the run (last test reported: "${last || "none"}")`);
 if (counts.todo > 0) problems.push(`${counts.todo} marked todo`);
 if (counts.tests < minTests) problems.push(`only ${counts.tests} tests ran; at least ${minTests} are expected (${files ? "--min" : "ci/test-policy.json"})`);
 const bad = skips.filter((s) => !allowed(s.reason));
