@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { ArrowLeftIcon, ArrowRightIcon, BotIcon, CheckIcon, GlobeIcon, MinusIcon, PlugIcon, UsersIcon, WorkflowIcon } from "lucide-react";
 import { useT } from "@/i18n/client";
 import { BRAND_ICONS } from "@/lib/brand-icons";
@@ -130,9 +130,18 @@ const CONTROL: { key: ControlKey; shot: ScreenName; crop: Crop; href: string }[]
   { key: "integrations", shot: "integrations", crop: [27, 10, 45], href: "/verification-report" },
 ];
 
+/** How fast the row drifts by itself, in pixels a second (as on the rest of the site). */
+const DRIFT = 26;
+/** Copies of the row: the strip stays inside the second and third and steps one copy's width whenever it leaves them. */
+const COPIES = 4;
+
 /**
- * What you control, as a row of cards to swipe: native scroll-snap (so touch, trackpad and keyboard scrolling all work), the first card
- * aligned with the page's text, two arrows from a tablet up that stop at the ends, and no page-level overflow (the strip scrolls, the page does not).
+ * What you control, as an endless row of cards that runs to both edges of the window: the same loop as "Everything around the approval"
+ * on the main site. The cards are drawn four times in a row and the strip stays in the middle two by stepping one copy's width whenever it
+ * leaves them, which nobody can see because the copies are identical. It drifts slowly to the left by itself and stops while the pointer
+ * or the focus is on it, for a moment after anyone scrolls it, when it is off screen, and for good under reduced motion. Swipe, trackpad,
+ * the arrows and the arrow keys all work, in both directions. Only the second copy is in the tab order and the accessibility tree.
+ * shortcut: one copy (five cards, about 2100px) must be at least half a window wide; add copies if cards are removed or windows exceed ~4000px.
  */
 export function Control() {
   const t = useT();
@@ -142,15 +151,53 @@ export function Control() {
   const alt = { agents: t.front.shots.agents, rules: alts.rules, activity: alts.activity, checks: t.front.shots.checks, integrations: t.front.shots.integrations };
   const copy = (k: ControlKey): [string, string] => (k === "checks" || k === "integrations" ? e.cards[k] : c.items[k]);
   const strip = useRef<HTMLUListElement>(null);
-  const [edge, setEdge] = useState({ start: true, end: false });
   useEffect(() => {
     const el = strip.current;
     if (!el) return;
-    const read = () => setEdge({ start: el.scrollLeft < 4, end: el.scrollLeft > el.scrollWidth - el.clientWidth - 4 });
-    read();
-    el.addEventListener("scroll", read, { passive: true });
-    addEventListener("resize", read);
-    return () => { el.removeEventListener("scroll", read); removeEventListener("resize", read); };
+    const n = CONTROL.length;
+    const period = () => (el.children[n] as HTMLElement).offsetLeft - (el.children[0] as HTMLElement).offsetLeft;
+    // Keep scrollLeft in [one copy, two copies): the same picture, one copy over, so the step cannot be seen.
+    const wrap = () => {
+      const w = period();
+      if (el.scrollLeft < w) el.scrollLeft += w;
+      else if (el.scrollLeft >= w * 2) el.scrollLeft -= w;
+    };
+    const home = () => { el.scrollLeft = period(); };
+    home();
+    addEventListener("resize", home);
+    let idle = 0;
+    const onScroll = () => { clearTimeout(idle); idle = window.setTimeout(wrap, 120); };
+    el.addEventListener("scroll", onScroll, { passive: true });
+
+    let frame = 0, last = 0, pos = el.scrollLeft, wrote = el.scrollLeft, quietUntil = 0, visible = false, held = false;
+    const hold = () => { held = true; };
+    const release = () => { held = false; };
+    const on = [["pointerenter", hold], ["pointerleave", release], ["focusin", hold], ["focusout", release]] as const;
+    for (const [name, fn] of on) el.addEventListener(name, fn);
+    const io = new IntersectionObserver(([x]) => { visible = x.isIntersecting; });
+    io.observe(el);
+    const tick = (now: number) => {
+      const dt = Math.min(64, now - last);
+      last = now;
+      // Somebody moved it (a swipe, the wheel, an arrow): leave it alone for a moment.
+      if (Math.abs(el.scrollLeft - wrote) > 2) quietUntil = now + 2500;
+      if (visible && !held && now > quietUntil) {
+        pos += (dt * DRIFT) / 1000;
+        if (pos >= period() * 2) pos -= period();
+        el.scrollLeft = pos;
+      } else pos = el.scrollLeft;
+      wrote = el.scrollLeft;
+      frame = requestAnimationFrame(tick);
+    };
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) frame = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(idle);
+      io.disconnect();
+      removeEventListener("resize", home);
+      el.removeEventListener("scroll", onScroll);
+      for (const [name, fn] of on) el.removeEventListener(name, fn);
+    };
   }, []);
   const move = (dir: 1 | -1) => {
     const el = strip.current;
@@ -158,9 +205,9 @@ export function Control() {
     if (!el || !card) return;
     el.scrollBy({ left: dir * (card.getBoundingClientRect().width + 16), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   };
-  const arrow = "mk-press grid size-11 place-items-center rounded-full border border-white/[0.14] text-foreground/80 outline-none transition-opacity hover:bg-white/[0.06] disabled:pointer-events-none disabled:opacity-30";
-  // The row starts where the page's text starts and runs to the window's edge; snapping leaves the same room on the left.
-  const gutter = "px-5 sm:px-8 xl:px-[calc((100vw-1200px)/2+2rem)] scroll-px-5 sm:scroll-px-8 xl:scroll-px-[calc((100vw-1200px)/2+2rem)]";
+  const arrow = "mk-press grid size-11 place-items-center rounded-full border border-white/[0.14] text-foreground/80 outline-none hover:bg-white/[0.06]";
+  // The row starts where the page's text starts and runs to the window's edge on both sides.
+  const gutter = "px-5 sm:px-8 xl:px-[calc((100vw-1200px)/2+2rem)]";
   return (
     <Band label="control-title" line={false} className={TONE.deep}>
       <div className={pad}>
@@ -170,22 +217,22 @@ export function Control() {
             <p className="mt-4 text-[13px] text-foreground/55 md:hidden">{e.swipe}</p>
           </div>
           <div className="hidden gap-2 md:flex">
-            <button type="button" onClick={() => move(-1)} disabled={edge.start} aria-label={e.prev} className={arrow}><ArrowLeftIcon className="size-4" strokeWidth={1.75} aria-hidden /></button>
-            <button type="button" onClick={() => move(1)} disabled={edge.end} aria-label={e.next} className={arrow}><ArrowRightIcon className="size-4" strokeWidth={1.75} aria-hidden /></button>
+            <button type="button" onClick={() => move(-1)} aria-label={e.prev} className={arrow}><ArrowLeftIcon className="size-4" strokeWidth={1.75} aria-hidden /></button>
+            <button type="button" onClick={() => move(1)} aria-label={e.next} className={arrow}><ArrowRightIcon className="size-4" strokeWidth={1.75} aria-hidden /></button>
           </div>
         </Container>
-        {/* Focusable so the arrow keys scroll it; a labelled region so a screen reader names what it is. */}
-        <ul ref={strip} tabIndex={0} aria-label={c.title} className={cn("mk-strip mt-12 flex snap-x snap-mandatory gap-4 overflow-x-auto pb-2 md:mt-16", gutter)}>
-          {CONTROL.map(({ key, shot, crop, href }) => (
-            <li key={key} className="w-[82vw] max-w-[400px] shrink-0 snap-start sm:w-[400px]">
+        {/* Focusable so the arrow keys scroll it. The strip scrolls inside its own box, so the page never gains a horizontal scrollbar. */}
+        <ul ref={strip} tabIndex={0} aria-label={c.title} className={cn("mk-strip mt-12 flex gap-4 overflow-x-auto pb-2 focus-visible:!outline-offset-[-2px] md:mt-16", gutter)}>
+          {Array.from({ length: COPIES }, (_, ci) => CONTROL.map(({ key, shot, crop, href }) => (
+            <li key={`${ci}-${key}`} aria-hidden={ci !== 1 || undefined} inert={ci !== 1} className="w-[82vw] max-w-[400px] shrink-0 sm:w-[400px]">
               <div className="rounded-2xl border border-white/[0.09] bg-[#1a1a1a] p-1.5 shadow-[0_30px_60px_-34px_rgb(0_0_0/0.9)]">
-                <ScreenCrop name={shot} crop={crop} aspect={4 / 3} alt={alt[key]} sizes="(min-width: 640px) 400px, 82vw" className="rounded-[11px]" />
+                <ScreenCrop name={shot} crop={crop} aspect={4 / 3} alt={ci === 1 ? alt[key] : ""} sizes="(min-width: 640px) 400px, 82vw" className="rounded-[11px]" />
               </div>
               <h3 className="mt-6 text-[20px] font-medium tracking-[-0.015em]">{copy(key)[0]}</h3>
               <p className="mt-2 max-w-[36ch] text-[15.5px] leading-[1.55] text-foreground/65">{copy(key)[1]}</p>
               <TextLink href={href} className="mt-3">{key === "integrations" ? t.land.works.report : t.front.product[key].name}</TextLink>
             </li>
-          ))}
+          )))}
         </ul>
       </div>
     </Band>
