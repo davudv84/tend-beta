@@ -9,6 +9,15 @@ import { SITE_ONLY_TO_CONTACT, siteOnly, sitePathAllowed } from "./lib/site-only
  * API routes get no page policy (they return JSON and carry their own, from next.config.ts); static files are skipped.
  */
 export function proxy(request: NextRequest) {
+  // Link prefetches skip the proxy, as before, except in site-only mode: the header is client-controlled, so there it must not get past the filter.
+  if (!siteOnly() && (request.headers.has("next-router-prefetch") || request.headers.get("purpose") === "prefetch")) return NextResponse.next();
+  const response = answer(request);
+  // The showcase is not for search engines (robots.ts disallows it too). A hint for crawlers, not access control.
+  if (siteOnly()) response.headers.set("x-robots-tag", "noindex");
+  return response;
+}
+
+function answer(request: NextRequest) {
   // Trailing slashes are redirected here instead of by Next (skipTrailingSlashRedirect in next.config.ts), so the redirect carries a
   // Content-Type and the same headers as every other answer. Same origin only: the URL is this request's, with its path trimmed.
   const { pathname } = request.nextUrl;
@@ -38,12 +47,6 @@ export function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    {
-      source: "/((?!_next/static|_next/image|favicon.ico|icon.svg|opengraph-image).*)",
-      missing: [
-        { type: "header", key: "next-router-prefetch" },
-        { type: "header", key: "purpose", value: "prefetch" },
-      ],
-    },
+    { source: "/((?!_next/static|_next/image|favicon.ico|icon.svg|opengraph-image).*)" },
   ],
 };

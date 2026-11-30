@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { NextRequest } from "next/server.js";
-import { proxy } from "../proxy.ts";
+import { config, proxy } from "../proxy.ts";
 import { sitePathAllowed } from "./site-only.ts";
 import { getDb } from "../server/db.ts";
 import { route, json } from "../server/http.ts";
@@ -48,6 +48,27 @@ test("SITE-2 the proxy answers 404 for everything else in site-only mode, and ch
   await withEnv({ TEND_SITE_ONLY: undefined }, () => {
     assert.notEqual(proxy(new NextRequest("http://localhost/home")).status, 404);
     assert.notEqual(proxy(new NextRequest("http://localhost/api/health")).status, 404);
+  });
+});
+
+test("SITE-2b in site-only mode every answer carries noindex and a client-sent prefetch header does not get past the filter; normal mode is unchanged", async () => {
+  const prefetch: Record<string, string>[] = [{ "next-router-prefetch": "1" }, { purpose: "prefetch" }];
+  // The bypass lived in the matcher: a header-based `missing` clause skips the proxy before proxy() runs, so it must not come back.
+  assert.ok(config.matcher.every((m) => typeof m === "string" || !("missing" in m)), "no header-based skip in the proxy matcher");
+  await withEnv({ TEND_SITE_ONLY: "1" }, () => {
+    for (const p of ["/", "/about", "/home/hero-1280.avif", "/robots.txt", "/home", "/sw.js", "/sdk/tend-sdk.tgz", "/account/sign-in"])
+      assert.equal(proxy(new NextRequest(`http://localhost${p}`)).headers.get("x-robots-tag"), "noindex", p);
+    for (const headers of prefetch) for (const p of ["/sw.js", "/sdk/tend-sdk.tgz", "/home", "/api/health"]) {
+      const r = proxy(new NextRequest(`http://localhost${p}`, { headers }));
+      assert.equal(r.status, 404, `${p} with ${Object.keys(headers)[0]}`); assert.equal(r.headers.get("x-robots-tag"), "noindex");
+    }
+  });
+  await withEnv({ TEND_SITE_ONLY: undefined }, () => {
+    for (const p of ["/", "/home", "/api/health"]) assert.equal(proxy(new NextRequest(`http://localhost${p}`)).headers.get("x-robots-tag"), null, `${p}: normal mode adds nothing`);
+    for (const headers of prefetch) {
+      const r = proxy(new NextRequest("http://localhost/home", { headers }));
+      assert.equal(r.headers.get("content-security-policy"), null, "normal mode: prefetches pass straight through, as before");
+    }
   });
 });
 
