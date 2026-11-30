@@ -98,17 +98,20 @@ function farOutside(p, cwd) {
 
 const G = String.raw`\bgit\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*`; // git, with options such as -C <dir> before the subcommand
 const git = (re, flags) => new RegExp(G + re.source, flags);
-// Commands, not words: vercel/vc at the start, after ; & | ( or after npx.
-const VC = String.raw`(?:(?:^|[;&|(])\s*|\b(?:npx|bunx|pnpx|pnpm\s+dlx|yarn\s+dlx|npm\s+exec)\s+(?:-\S+\s+)*)(?:vercel|vc)(?![\w.:-])`;
+// Command position: at the start or after ; & | (, past any wrappers and assignments (FOO=1, env, sudo, time, nohup, xargs ...), or after npx/dlx/exec.
+const PRE = String.raw`(?:(?:^|[;&|(])\s*(?:(?:[A-Za-z_]\w*=\S*|env(?:\s+(?:-[uCS]\s+\S+|-\S+|\S+=\S*))*|sudo(?:\s+-\S+(?:\s+\d+)?)*|doas|time|nohup|nice(?:\s+-n\s*\d+|\s+-\d+)?|timeout\s+\S+|command|exec|builtin|xargs(?:\s+-\S+(?:\s+\d+)?)*|stdbuf(?:\s+-\S+(?:\s+\d+)?)*|ionice(?:\s+-\S+(?:\s+\d+)?)*|setsid)\s+)*|\b(?:npx|bunx|pnpx|pnpm\s+dlx|yarn\s+dlx|npm\s+exec)\s+(?:-\S+\s+)*)`;
+const VC = PRE + String.raw`(?:vercel|vc)(?![\w.:-])`;
+// Production subcommands are denied wherever the word vercel/vc appears with them: a false positive is fine, a miss is not.
+const VC_WORD = String.raw`(?<![\w./-])(?:vercel|vc)(?![\w.:-])`;
 // A token that starts with ... : after start, space, quote, / < = (
 const TOKEN = String.raw`(?:^|[\s"'/<=({,])`;
 const BASH_DENY = [
   [git(/push\b[^|;&]*\s(\+?(refs\/heads\/)?(main|master)\b|\S*:(refs\/heads\/)?(main|master)\b)/), "pushing to main is never done by an agent: open a pull request"],
   [git(/push\b[^|;&]*\s(--force\b|--force-with-lease\b|-[a-z]*[fd][a-z]*(?=\s|$)|--mirror\b|--delete\b|--all\b|:[^\s:]|\+\S)/), "force push, mirror, --all and remote deletes are not allowed"],
-  [new RegExp(String.raw`(${VC})[^|;&]*(--prod\b|\bpromote\b|\brollback\b|\benv\s+(pull|add|rm)\b)`), "production deploys and Vercel environment changes need the owner"],
+  [new RegExp(String.raw`${VC_WORD}[^|;&]*(--prod\b|\bpromote\b|\brollback\b|\balias\b|\benv\s+(pull|add|rm)\b)`), "production deploys and Vercel environment changes need the owner"],
   [new RegExp(String.raw`${TOKEN}(\.env(?!\w)(?!\.(example|sample|template)(?![\w-]))|\.(?:[\[{]|e[^\s"']{0,2}[*?\[{])|id_(?:rsa|ed25519|ecdsa|dsa|[^\s"'/]{0,3}[*?\[{])|\.vercel(?![\w.-])|\.(?:credentials\.json|netrc|pgpass|npmrc|git-credentials)(?![\w-])|\.config\/gh\/hosts\.yml|\.docker\/config\.json|\.aws\/credentials)|\.pem(?![\w-])`), "secret files (.env*, .vercel/, *.pem, ssh keys) are not read from the shell"],
   [/\bgh\s+auth\s+(token\b|status\b[^|;&]*\s-[a-z]*t[a-z]*(?=\s|$))|--show-token\b/, "this prints a credential"],
-  [/(^|[;&|(]\s*)(printenv|env(\s+-[0iu]\S*)*)\s*($|[|;&)])|\bexport\s+-p\b|\b(declare|typeset)\s+-[a-z]*[xp]|(^|[;&|(]\s*)(set|export)\s*($|[;&|)])|\bcompgen\s+-[a-z]*v|\/proc\/[^\s]*\/environ|\b(node|nodejs|bun|deno)\b[^|;&]*\s-[a-z]*[ep]\b[^|&]*process\.env(?![\w.\[])|\bpython3?\b[^|;&]*\s-c\b[^|&]*os\.environ(?!\[|\.get\b)/, "dumping the environment can print secrets"],
+  [new RegExp(String.raw`${PRE}(print` + String.raw`env|env(\s+-[0iu]\S*)*)\s*($|[|;&)])|\bexport\s+-p\b|\b(declare|typeset)\s+-[a-z]*[xp]|${PRE}(set|export)\s*($|[;&|)])|\bcompgen\s+-[a-z]*v|\/proc\/[^\s]*\/environ|\b(node|nodejs|bun|deno)\b[^|;&]*\s-[a-z]*[ep]\b[^|&]*process\.env(?![\w.\[])|\bpython3?\b[^|;&]*\s-c\b[^|&]*os\.environ(?!\[|\.get\b)`), "dumping the environment can print secrets"],
 ];
 const BASH_ASK = [
   [git(/(merge|rebase|cherry-pick)\b/), "merging or rewriting history: confirm the target is not main"],

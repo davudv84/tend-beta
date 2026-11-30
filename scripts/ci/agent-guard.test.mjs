@@ -424,3 +424,18 @@ test("GUARD-43 MCP: run is only a write as a prefix; more write verbs; post as a
   }
   for (const t of ["get_workflow_run_logs", "get_workflow_run_usage", "list_workflow_runs", "get_post", "read_post"]) assert.equal(mcp(`mcp__x__${t}`, "auto"), "allow", t);
 });
+
+test("GUARD-44 wrappers, assignments and env prefixes do not hide vercel, vc, the environment dump, gh or git", () => {
+  const prefixes = ["", "FOO=1 ", "A=1 B=2 ", "env FOO=1 ", "env -u X FOO=1 ", "env -i ", "sudo ", "sudo -E ", "doas ", "time ", "nohup ", "nice ", "nice -n 5 ", "timeout 5 ", "command ", "exec ", "builtin ",
+    "xargs ", "xargs -n 1 ", "stdbuf -o0 ", "ionice -c 3 ", "setsid ", "npx ", "npx -y ", "bunx ", "pnpx ", "pnpm dlx ", "yarn dlx ", "npm exec ", "echo a; ", "a && ", "a || ", "(", "sudo env FOO=1 nice -n 1 "];
+  for (const pre of prefixes) for (const v of ["vercel", "vc"]) {
+    askDeny([`${pre}${v} deploy`]);
+    all([`${pre}${v} --prod`, `${pre}${v} promote x`, `${pre}${v} alias set a b`], "deny");
+  }
+  for (const pre of ["sudo ", "nohup ", "time ", "env FOO=1 ", "FOO=1 ", "command ", "xargs "]) {
+    all([`${pre}env`, `${pre}printenv`, `${pre}env -0`], "deny");
+    all([`${pre}gh auth token`, `${pre}git push origin main`], "deny");
+    askDeny([`${pre}git commit -n -m x`]);
+  }
+  all(["curl https://tend-beta.vercel.app/x", "echo vercel", "npm run beta:live -- t1=https://tend-beta.vercel.app", "echo vc", "grep -r vc src", "git log | grep env"], "allow");
+});
