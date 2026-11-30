@@ -115,7 +115,7 @@ const SINK = "cat|tac|tee|curl|wget|nc|ncat|netcat|socat|telnet|base64|xxd|hexdu
 const VC_RE = new RegExp(VC_WORD);
 // Harmless only when it is the whole segment: vercel --version, -v, help, whoami.
 const vcSafe = (cmd) => { const segs = cmd.split(/&&|\|\||[;|&\n]/).filter((s) => VC_RE.test(s)); return segs.length > 0 && segs.every((s) => /^\s*(?:vercel|vc)\s+(?:--version|-v|help|whoami)\s*$/.test(s)); };
-const DB_RE = /\b(psql|pg_dump|pg_restore|pg_ctl)\b|postgres(ql)?:\/\/(?![^/@\s]*@?(127\.0\.0\.1|localhost)[:/])/;
+const DB_RE = /\b(psql|pg_dump|pg_restore|pg_ctl|dropdb|createdb|dropuser|createuser|pg_dumpall|pg_basebackup|pg_upgrade|initdb|pg_resetwal)\b|postgres(ql)?:\/\/(?![^/@\s]*@?(127\.0\.0\.1|localhost)[:/])/;
 // The local test PostgreSQL only: [runuser -u postgres --] [/usr/lib/postgresql/N/bin/]pg_ctl start|stop|status|restart, every token on an allowlist
 // (data dir, log and socket dir under /tmp/tend-pgtest, hosts 127.0.0.1/localhost, port 54329), optionally `| tail -N`. Anything else is the database rule.
 const TESTDIR = /^\/tmp\/tend-pgtest(?:\/(?!\.\.?(?:\/|$))[\w.-]+)*$/;

@@ -552,7 +552,13 @@ test("GUARD-62 pg_ctl and pg_isready for the local test PostgreSQL are allowed; 
     "psql -h 127.0.0.1 -p 54329 postgres", "pg_dump x", "pg_restore x", `/tmp/pg_ctl ${D} start`, "p\"\"g_ctl -D /var/lib/x start"]);
 });
 
-test("GUARD-63 the vercel safe forms hold for the raw and the unquoted command, and never for an empty list", () => {
+test("GUARD-66 destructive and administrative database tools are critical: asked when attended, denied when unattended; pg_isready is a probe", () => {
+  const tools = ["dropdb", "createdb", "dropuser", "createuser", "pg_dumpall", "pg_basebackup", "pg_upgrade", "initdb", "pg_resetwal"];
+  for (const t of tools) askDeny([`${t} x`, `sudo -u postgres ${t} x`, `/usr/lib/postgresql/16/bin/${t} -D /tmp/x`, `echo 1; ${t} x`, `${t.slice(0, 3)}""${t.slice(3)} x`, `${t.slice(0, 2)}\\${t.slice(2)} x`]);
+  all(["pg_isready", "pg_isready -h 127.0.0.1 -p 54329"], "allow");
+});
+
+test("GUARD-63the vercel safe forms hold for the raw and the unquoted command, and never for an empty list", () => {
   askDeny(["ver\"\"cel deploy", "v\\ercel deploy", "npx v\\ercel deploy", "ver\"\"cel project rm tend", "ver\"\"cel domains rm x", "v\\ercel remove tend --yes", "v\\ercel link --yes", "ver\"\"cel deploy --prebuilt", "vercel whoami && ver''cel env ls"]);
   all(["vercel whoami", "vercel -v | cat"], "allow");
 });
