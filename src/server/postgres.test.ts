@@ -601,3 +601,23 @@ test("tx refuses a timeoutMs that would switch the server limit off or is not a 
     await db.close();
   }
 });
+
+test("migrate gives up on a lock another session holds after about 10 s (lock_timeout, 55P03), not after the 300 s migration limit", { skip }, async () => {
+  const t = await tempDb();
+  const u = new URL(URL_);
+  u.pathname = `/${(await t.db.get<{ d: string }>("SELECT current_database() AS d"))!.d}`;
+  const holder = new pg.Client({ connectionString: u.toString() });
+  try {
+    await holder.connect();
+    await holder.query("BEGIN");
+    await holder.query("LOCK TABLE schema_migrations IN ACCESS EXCLUSIVE MODE"); // migrate reads it first, as it would an ALTER TABLE behind live traffic
+    const started = Date.now();
+    assert.equal(await sqlState(() => migrate(t.db)), "55P03", "a lock wait ends in a lock timeout");
+    assert.ok(Date.now() - started < 15_000, `within the lock limit, not the 300 s statement limit (${Date.now() - started} ms)`);
+    // Negative control (not runnable without a database here): remove `SET LOCAL lock_timeout` from migrate() and this wait lasts 300 s, so the bound fails.
+  } finally {
+    await holder.query("ROLLBACK").catch(() => {});
+    await holder.end().catch(() => {});
+    await t.close();
+  }
+});
