@@ -283,3 +283,72 @@ test("GUARD-24 Grep and Glob may not look for secret files", () => {
     assert.equal(search(t, ti), "deny", JSON.stringify(ti));
   for (const [t, ti] of [["Glob", { pattern: "src/**/*.ts" }], ["Grep", { pattern: "\\.env", path: "src" }], ["Grep", { pattern: "x", glob: "*.md" }]]) assert.equal(search(t, ti), "allow", JSON.stringify(ti));
 });
+
+const all = (cmds, expected) => { for (const c of cmds) for (const m of ["default", "auto"]) assert.equal(bash(c, m), expected, `${m}: ${c}`); };
+const askDeny = (cmds) => { for (const c of cmds) { assert.equal(bash(c, "default"), "ask", c); assert.equal(bash(c, "auto"), "deny", c); } };
+
+test("GUARD-25 quotes and backslashes do not hide a push, a secret or a deploy", () => {
+  all(["git push origin \"main\"", "git push 'origin' 'main'", "git push origin HEAD:\"main\"", "git push origin m\\ain", "cat \".env\"", "vercel deploy \"--prod\""], "deny");
+});
+
+test("GUARD-26 push: force and delete flags in clusters, delete refspecs and --all are denied", () => {
+  all(["git push -fu origin agent/x", "git push -uf origin agent/x", "git push origin :agent/x", "git push --all", "git push -ud origin x"], "deny");
+  assert.equal(bash("git push -u origin agent/x", "auto"), "allow");
+});
+
+test("GUARD-27 secrets in the shell: any token that starts .env, globs, keys and .vercel; templates are fine", () => {
+  all(["<.env cat", "node -e 'require(\"fs\").readFileSync(\".env\")'", "python3 -c 'open(\".env\")'", "cat .e*", "cat ~/.ssh/id_*", "cat k/server.pem", "ls .vercel/", "cat .env.local", "x=.env; cat $x"], "deny");
+  all(["cat .env.example", "node -e 'process.env.X'", "grep -r NODE_ENV src", "ls .vercelignore", "cat .environment.md"], "allow");
+  const read = (f) => decide({ tool_name: "Read", tool_input: { file_path: path.join(root, f) }, cwd: root, permission_mode: "auto" }).decision;
+  assert.equal(read(".env.example"), "allow");
+  assert.equal(read(".env.local"), "deny");
+  const search = (ti) => decide({ tool_name: "Glob", tool_input: ti, permission_mode: "auto" }).decision;
+  for (const pattern of ["**/.e*", "*.{env,local}", "**/.env*", "**/*.pem"]) assert.equal(search({ pattern }), "deny", pattern);
+  assert.equal(decide({ tool_name: "Grep", tool_input: { pattern: "x", glob: "**/.e*" }, permission_mode: "auto" }).decision, "deny");
+  for (const pattern of [".env.example", "src/**/*.ts"]) assert.equal(search({ pattern }), "allow", pattern);
+});
+
+test("GUARD-28 commands that print a credential are denied in every mode", () => {
+  all(["gh auth token", "gh auth status -t", "gh auth status --show-token", "some-tool --show-token"], "deny");
+  assert.equal(bash("gh auth status", "auto"), "allow");
+});
+
+test("GUARD-29 skipping hooks and git -c code execution: asked when attended, denied when unattended", () => {
+  askDeny(["git commit --no-verify -m x", "git commit -n -m x", "git commit -nm x", "git -c core.hooksPath=x commit -m y", "git -c core.fsmonitor=x status", "git -c core.sshCommand=x fetch", "git -c 'alias.x=!sh' x"]);
+  for (const c of ["git commit -m x", "git log -n 5", "git -c user.name=x commit -m y"]) assert.equal(bash(c, "auto"), "allow", c);
+});
+
+test("GUARD-30 shell writes to user and managed Claude settings, and environment dumps", () => {
+  askDeny(["echo x > /etc/claude-code/managed-settings.json", "cp x ~/.claude/settings.json", "tee $HOME/.claude/CLAUDE.md < x", "echo x > /root/.claude/settings.json"]);
+  all(["export", "compgen -v", "cat /proc/self/environ", "node -e 'console.log(process.env)'", "node -p \"JSON.stringify(process.env)\"", "python3 -c 'import os;print(os.environ)'"], "deny");
+  all(["export FOO=1", "node -e 'console.log(process.env.HOME)'", "python3 -c 'import os;print(os.environ.get(\"A\"))'", "grep -r process.env src"], "allow");
+});
+
+test("GUARD-31 MCP: read verbs are whole words, and a write verb anywhere in the name makes it a write", () => {
+  for (const t of ["get_and_delete", "list_and_purge", "fetch_and_deploy", "check_out_and_merge", "helpdesk_send", "viewer_delete", "query_update", "mark_read", "getter", "listing", "fetcher"]) {
+    assert.equal(mcp(`mcp__x__${t}`, "default"), "ask", t);
+    assert.equal(mcp(`mcp__x__${t}`, "auto"), "deny", t);
+  }
+  for (const t of ["actions_list", "actions_get", "web_fetch_vercel_url", "pull_request_read", "get_me", "list_branches", "get", "peek", "whats_new", "get_deployment"]) assert.equal(mcp(`mcp__x__${t}`, "auto"), "allow", t);
+});
+
+test("GUARD-32 vc is a command, not a word", () => {
+  askDeny(["vc deploy", "echo 1; vc deploy", "a && vc deploy", "a || vc deploy", "npx vc deploy", "npx -y vc deploy"]);
+  all(["vc --prod", "npx vc promote x"], "deny");
+  all(["echo vc", "grep -r vc src", "npm run vc:check"], "allow");
+});
+
+test("GUARD-33 only a registered worktree is its own root; a fake gitdir is not", () => {
+  withProject((live, at) => {
+    for (const [name, gitdir] of [["bad", "/elsewhere/.git/worktrees/bad"], ["w", path.join(live, ".git/worktrees/w")]]) {
+      mkdirSync(path.join(live, ".claude/worktrees", name), { recursive: true });
+      writeFileSync(path.join(live, ".claude/worktrees", name, ".git"), `gitdir: ${gitdir}`);
+    }
+    both(at, ".claude/worktrees/bad/README.md", "ask", "ask");
+    both(at, ".claude/worktrees/w/README.md", "allow", "allow");
+  });
+});
+
+test("GUARD-34 a write to the OS temp directory is routine", () => {
+  withProject((live, at) => both(at, path.join(os.tmpdir(), "scratch-x.txt"), "allow", "allow"));
+});
