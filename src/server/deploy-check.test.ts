@@ -369,6 +369,7 @@ test("DEPLOY-PG-OWNER a database the owner does not own, no CREATE in public, an
   const admin = new pg.Client({ connectionString: URL_ });
   await admin.connect();
   const tag = randomBytes(4).toString("hex"), name = `tend_dco2_${tag}`, owner = `tend_dco2o_${tag}`, other = `tend_dco2x_${tag}`;
+  const superName = decodeURIComponent(new URL(URL_).username); // "tend_test" locally, "postgres" in CI
   const urlFor = (user: string) => { const u = new URL(URL_); u.username = user; u.password = ROLE_PW; u.pathname = `/${name}`; return u.toString(); };
   const asSuper = async (sql: string) => { const u = new URL(URL_); u.pathname = `/${name}`; const c = new pg.Client({ connectionString: u.toString() }); await c.connect(); try { await c.query(sql); } finally { await c.end(); } };
   try {
@@ -377,7 +378,7 @@ test("DEPLOY-PG-OWNER a database the owner does not own, no CREATE in public, an
     await admin.query(`CREATE DATABASE ${name}`); // owned by the test superuser, not by the migration login
     await asSuper("REVOKE CREATE ON SCHEMA public FROM PUBLIC");
     const r1 = await readOnly(urlFor(owner), (all) => probeOwner(all, { db: name, migrateUser: owner }, { allowMigrations: true }));
-    assert.ok(r1.problems.some((p) => new RegExp(`${owner} does not own database ${name} \\(its owner is tend_test\\)`).test(p)), r1.problems.join(" | "));
+    assert.ok(r1.problems.some((p) => new RegExp(`${owner} does not own database ${name} \\(its owner is ${superName}\\)`).test(p)), r1.problems.join(" | "));
     assert.ok(r1.problems.some((p) => /may not CREATE in schema public/.test(p)));
     assert.ok(r1.problems.some((p) => /may not grant USAGE on schema public/.test(p)));
     // the owner owns the database now, but another role's table and function sit where the migrations will create theirs

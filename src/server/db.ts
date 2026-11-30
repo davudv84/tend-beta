@@ -27,7 +27,8 @@ export interface DB extends Q {
   kind: "postgres" | "pglite";
   /** Row-level tenant isolation (PostgreSQL only): on when every statement runs as the runtime role with the request's tenant context. */
   isolation?: { on: boolean; role: string };
-  tx<T>(fn: (q: Q) => Promise<T>): Promise<T>;
+  /** `timeoutMs` replaces the per-statement limit for this transaction (migrations only: they are long, one-off and not request paths). */
+  tx<T>(fn: (q: Q) => Promise<T>, opts?: { timeoutMs?: number }): Promise<T>;
   close(): Promise<void>;
 }
 
@@ -673,6 +674,9 @@ export async function assertSchemaCurrent(db: DB) {
   if (missing.length) throw new Error(`database schema is out of date (missing migrations ${missing.join(", ")}); run it with DATABASE_MIGRATE_URL or apply them as the schema owner`);
 }
 
+/** Migrations get their own limit, not the runtime one (default 10 s, 100 ms in tests): a multi-statement migration is ONE statement to the server's timer. */
+const MIGRATE_TIMEOUT_MS = 300_000;
+
 /** Applies pending migrations, one instance at a time. */
 export async function migrate(db: DB) {
   await db.tx(async (q) => {
@@ -689,7 +693,7 @@ export async function migrate(db: DB) {
       await q.exec(sql);
       await q.run("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)", i + 1, Date.now());
     }
-  });
+  }, { timeoutMs: MIGRATE_TIMEOUT_MS });
 }
 
 // ---- drivers ---------------------------------------------------------------------------------
@@ -787,12 +791,13 @@ export async function postgres(url: string): Promise<DB> {
   // advisory locks (one on the event lock would stall every tenant's writes), and every session-level setting (read-only default, lock and
   // memory limits, search_path, tend.*). pg_temp objects cannot be created (TEMPORARY is revoked) and would be searched last anyway.
   const CLEAN = "SELECT pg_advisory_unlock_all(); RESET ALL";
-  const tx: DB["tx"] = async (fn) => {
+  const tx: DB["tx"] = async (fn, opts) => {
+    const ms = opts?.timeoutMs ?? limit;
     const client = await pool.connect();
     let clean = false;
     try {
       // READ WRITE explicitly: a session default left behind (SET SESSION CHARACTERISTICS … READ ONLY) must not decide it.
-      const start = `BEGIN READ WRITE; SET LOCAL statement_timeout = ${limit}; SET LOCAL idle_in_transaction_session_timeout = ${limit * 2}`;
+      const start = `BEGIN READ WRITE; SET LOCAL statement_timeout = ${ms}; SET LOCAL idle_in_transaction_session_timeout = ${ms * 2}`;
       const c = isolation.on ? contextSettings() : undefined;
       if (!c) await client.query(start);
       else if (!contextKey()) await client.query(`${start}; ${setup(c)}${settings(c)}`);
@@ -803,7 +808,9 @@ export async function postgres(url: string): Promise<DB> {
         const binding = r[r.length - 1].rows[0].b;
         await client.query(settings(c, contextSignature(c.workspace, c.system, binding)));
       }
-      const out = await fn(queries(client, (sql) => client.query(sql)));
+      // The pool's client-side limit (limit + 1 s) would still cut a longer transaction short: give each query this transaction's own.
+      const raw: Raw = ms === limit ? client as unknown as Raw : { query: (sql, params) => client.query({ text: sql, values: params, query_timeout: ms + 1_000 } as never) as unknown as ReturnType<Raw["query"]> };
+      const out = await fn(queries(raw, (sql) => raw.query(sql)));
       await client.query(`COMMIT; ${CLEAN}`);
       clean = true;
       return out;

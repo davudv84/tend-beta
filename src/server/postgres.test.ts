@@ -40,11 +40,25 @@ async function tempDb() {
   const admin = new pg.Client({ connectionString: URL_ });
   await admin.connect();
   const name = `tend_test_${randomBytes(6).toString("hex")}`;
-  await admin.query(`CREATE DATABASE ${name}`);
   const u = new URL(URL_);
   u.pathname = `/${name}`;
-  const db = await postgres(u.toString());
-  await migrate(db);
+  let db: DB;
+  try {
+    await admin.query(`CREATE DATABASE ${name}`);
+    db = await postgres(u.toString());
+  } catch (e) {
+    await admin.end().catch(() => {});
+    throw e;
+  }
+  try {
+    await migrate(db);
+  } catch (e) {
+    // A failed setup must not leave a pool, an admin connection or a database behind: open handles keep the test process (and CI) alive.
+    await db.close().catch(() => {});
+    await admin.query(`DROP DATABASE ${name} WITH (FORCE)`).catch(() => {});
+    await admin.end().catch(() => {});
+    throw e;
+  }
   return {
     db,
     close: async () => {
@@ -517,8 +531,9 @@ test("central policy on a real pool: five operators save from the same version a
 test("time limits work through a transaction-pooling proxy: no startup parameter is sent, each transaction sets its own, and a stuck query fails closed", { skip }, async () => {
   const before = process.env.TEND_DB_TIMEOUT_MS;
   process.env.TEND_DB_TIMEOUT_MS = "300";
-  const t = await tempDb();
+  let opened: Awaited<ReturnType<typeof tempDb>> | undefined;
   try {
+    const t = (opened = await tempDb()); // migrations must not inherit the 300 ms runtime limit
     // PgBouncer (Neon's pooled connections) refuses unknown startup parameters: none may be set on the connection itself.
     assert.equal((await t.db.get<{ statement_timeout: string }>("SHOW statement_timeout"))!.statement_timeout, "0", "nothing set at connection level");
     assert.equal(await t.db.tx(async (q) => (await q.get<{ statement_timeout: string }>("SHOW statement_timeout"))!.statement_timeout), "300ms", "set inside the transaction");
@@ -534,7 +549,7 @@ test("time limits work through a transaction-pooling proxy: no startup parameter
     assert.ok(asked === "ok" || asked === "57014", `either it waited for the lock within the limit or was cancelled (${asked})`);
     assert.equal(await count(t.db, "SELECT COUNT(*)::int AS n FROM authorizations WHERE status = 'consumed'"), 0, "nothing was spent either way");
   } finally {
-    await t.close();
+    await opened?.close();
     if (before === undefined) delete process.env.TEND_DB_TIMEOUT_MS; else process.env.TEND_DB_TIMEOUT_MS = before;
   }
 });
