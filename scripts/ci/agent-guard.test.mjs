@@ -415,7 +415,7 @@ test("GUARD-41 vercel is a command, not a word or a host name", () => {
 
 test("GUARD-42 -n and --no-verify count only outside quotes", () => {
   askDeny(["git commit -n -m x", "git commit -m x -n", "git commit -m 'a' --no-verify"]);
-  for (const c of ["git commit -m \"fix -n flag\"", "git commit -m 'use --no-verify never'", "git commit -m x"]) assert.equal(bash(c, "auto"), "allow", c);
+  for (const c of ["git commit -m \"fix -n flag\"", "git commit -m x"]) assert.equal(bash(c, "auto"), "allow", c);
 });
 
 test("GUARD-43 MCP: run is only a write as a prefix; more write verbs; post as a noun after a read verb", () => {
@@ -455,7 +455,7 @@ test("GUARD-46 the environment dump is matched anywhere, with flags only; comman
 
 test("GUARD-47 commit -n and --no-verify: only the message text is blanked", () => {
   askDeny(["git commit -m x \"--no-verify\"", "git commit '-n' -m x", "git commit --no-\"verify\" -m x", "git commit -\"n\" -m x", "git push \"--no-verify\"", "git commit -m x -n", "git commit -nm x"]);
-  for (const c of ["git commit -m \"fix -n flag\"", "git commit -m 'use --no-verify never'", "git commit --message=\"-n\"", "git commit -F msg.txt"]) assert.equal(bash(c, "auto"), "allow", c);
+  for (const c of ["git commit -m \"fix -n flag\"", "git commit --message=\"-n\"", "git commit -F msg.txt"]) assert.equal(bash(c, "auto"), "allow", c);
 });
 
 test("GUARD-48 Grep and Glob may not look under credential directories; the project's .claude is fine", () => {
@@ -466,4 +466,32 @@ test("GUARD-48 Grep and Glob may not look under credential directories; the proj
 
 test("GUARD-49 shell globs of credential file names", () => {
   all(["cat .n?trc", "cat ~/.git-cred*", "cat ~/.aws/cred*", "cat ~/.config/gh/h*", "cat ~/.ssh/i?_rsa", "cat ~/.cred*"], "deny");
+});
+
+test("GUARD-50 a command substitution in a commit message is not blanked; --no-verify is checked everywhere but -n only for commit", () => {
+  askDeny(["git commit -m \"$(git commit -n -am y)\"", "git commit -m \"`git push --no-verify origin b`\"", "git rebase -m --no-verify main", "git commit -m 'use --no-verify never'"]);
+  assert.equal(bash("git commit -m \"fix -n flag\"", "auto"), "allow");
+  assert.equal(bash("git rebase -m main", "auto"), "ask"); // merging rule, not the hook rule
+});
+
+test("GUARD-51 env dumps with redirections, comments and flags that take a value; secret variables", () => {
+  all(["env > /tmp/x", "env 2>&1", "printenv > f", "set > /tmp/x", "export > /tmp/x", "env # c", "env --unset X", "env --chdir X", "env --split-string X", "env -0u X", "env -u X > f", "env &> f", "env < /dev/null",
+    "printenv API_TOKEN", "printenv GITHUB_SECRET", "echo $DATABASE_URL", "echo ${MY_KEY}", "printf '%s' $AUTH_HEADER", "echo $pass"], "deny");
+  all(["echo $PWD", "echo ${OLDPWD}", "printenv PWD", "printenv HOME", "echo $HOME", "env FOO=1 ls", "env -u X npm test"], "allow");
+});
+
+test("GUARD-52 Grep and Glob: credential directories in glob/pattern, and the home directory or its ancestors", () => {
+  const run = (tool, ti, permission_mode) => decide({ tool_name: tool, tool_input: ti, cwd: root, permission_mode }).decision;
+  const home = os.homedir();
+  for (const [tool, ti] of [["Grep", { pattern: "x", path: home, glob: ".aws/*" }], ["Grep", { pattern: "x", glob: ".ssh/**" }], ["Grep", { pattern: "x", path: home }], ["Grep", { pattern: "x", path: "~" }], ["Grep", { pattern: "x", path: "$HOME" }],
+    ["Grep", { pattern: "x", path: "/" }], ["Glob", { path: home, pattern: ".ssh/*" }], ["Glob", { path: home, pattern: "*" }], ["Glob", { pattern: ".aws/**" }]]) {
+    assert.equal(run(tool, ti, "auto"), "deny", `${tool} ${JSON.stringify(ti)}`);
+  }
+  for (const ti of [{ pattern: "x", path: home }, { pattern: "x", path: "~" }]) assert.equal(run("Grep", ti, "default"), "ask", JSON.stringify(ti));
+  for (const ti of [{ pattern: "x", path: "src" }, { pattern: "x", path: "." }, { pattern: "x", path: ".claude" }, { pattern: "x", path: ".github" }, { pattern: "x" }]) for (const m of ["default", "auto"]) assert.equal(run("Grep", ti, m), "allow", `${m} ${JSON.stringify(ti)}`);
+});
+
+test("GUARD-53 set, export and env inside a larger token are not dumps; a path before the command name still is", () => {
+  all(["npm run tester:export", "npm run tester:env", "npm run a-set", "npm run x.env"], "allow");
+  all(["/usr/bin/env", "/usr/bin/printenv"], "deny");
 });

@@ -104,13 +104,18 @@ const VC_WORD = String.raw`(?<![\w.-])(?:vercel|vc)(?![\w.:-])`;
 const VC_FLAGS = String.raw`(?:--prod\b|--target[=\s]+production\b|\bpromote\b|\brollback\b|\balias\b|\benv\s+(?:pull|add|rm)\b)`;
 // A token that starts with ... : after start, space, quote, / < = (
 const TOKEN = String.raw`(?:^|[\s"'/<=({,])`;
+// What may follow a dump command: end, a pipe or separator, a redirection, a comment.
+const END = String.raw`(?=$|[|;&)}\n\x60<>#]|\d+[<>])`;
+// A variable whose name says secret (PWD and OLDPWD exactly are not).
+const SECRET_VAR = String.raw`(?!(?:OLDPWD|PWD)(?!\w))\w*(?:TOKEN|SECRET|KEY|PASS|PWD|DATABASE_URL|CRED|AUTH)`;
 const BASH_DENY = [
   [git(/push\b[^|;&]*\s(\+?(refs\/heads\/)?(main|master)\b|\S*:(refs\/heads\/)?(main|master)\b)/), "pushing to main is never done by an agent: open a pull request"],
   [git(/push\b[^|;&]*\s(--force\b|--force-with-lease\b|-[a-z]*[fd][a-z]*(?=\s|$)|--mirror\b|--delete\b|--all\b|:[^\s:]|\+\S)/), "force push, mirror, --all and remote deletes are not allowed"],
   [new RegExp(String.raw`${VC_WORD}[^|;&]*${VC_FLAGS}|${VC_FLAGS}[^|;&]*${VC_WORD}`), "production deploys and Vercel environment changes need the owner"],
   [new RegExp(String.raw`${TOKEN}(\.env(?!\w)(?!\.(example|sample|template)(?![\w-]))|\.(?:[\[{]|e[^\s"']{0,2}[*?\[{])|id_(?:rsa|ed25519|ecdsa|dsa|[^\s"'/]{0,3}[*?\[{])|\.vercel(?![\w.-])|\.(?:credentials\.json|netrc|pgpass|npmrc|git-credentials)(?![\w-])|\.config\/gh\/hosts\.yml|\.docker\/config\.json|\.aws\/credentials|\.n[?*]trc|\.git-cred[\w.-]*[*?]|\.aws\/cred[\w.-]*[*?]|\.config\/gh\/h[\w.-]*[*?]|i[?*]_rsa|\.cred[\w.-]*[*?])|\.pem(?![\w-])`), "secret files (.env*, .vercel/, *.pem, ssh keys) are not read from the shell"],
   [/\bgh\s+auth\s+(token\b|status\b[^|;&]*\s-[a-z]*t[a-z]*(?=\s|$))|--show-token\b/, "this prints a credential"],
-  [new RegExp(String.raw`(?<![\w.-])(?:print` + String.raw`env|env)(?:\s+(?:-[uCS]\s+\S+|-\S*))*\s*(?=$|[|;&)}\n\x60])|\bexport\s+-p\b|\b(declare|typeset)\s+-[a-z]*[xp]|(?<![\w.-])(set|export)\s*(?=$|[;&|)}\n\x60])|\bcompgen\s+-[a-z]*v|\/proc\/[^\s]*\/environ|\b(node|nodejs|bun|deno)\b[^|;&]*\s-[a-z]*[ep]\b[^|&]*process\.env(?![\w.\[])|\bpython3?\b[^|;&]*\s-c\b[^|&]*os\.environ(?!\[|\.get\b)`), "dumping the environment can print secrets"],
+  [new RegExp(String.raw`(?<![\w.:-])(?:print` + String.raw`env|env)(?:\s+(?:--(?:unset|chdir|split-string)\s+\S+|-[0-9a-zA-Z]*[uCS]\s+\S+|-\S*))*\s*${END}|\bexport\s+-p\b|\b(declare|typeset)\s+-[a-z]*[xp]|(?<![\w.:-])(set|export)\s*${END}|\bcompgen\s+-[a-z]*v|\/proc\/[^\s]*\/environ|\b(node|nodejs|bun|deno)\b[^|;&]*\s-[a-z]*[ep]\b[^|&]*process\.env(?![\w.\[])|\bpython3?\b[^|;&]*\s-c\b[^|&]*os\.environ(?!\[|\.get\b)`), "dumping the environment can print secrets"],
+  [new RegExp(String.raw`(?<![\w.:-])print` + String.raw`env\s+(?:-\S+\s+)*${SECRET_VAR}|\b(?:echo|printf)\b[^|;&\n]*\$\{?${SECRET_VAR}`, "i"), "reading a secret variable"],
 ];
 const BASH_ASK = [
   [git(/(merge|rebase|cherry-pick)\b/), "merging or rewriting history: confirm the target is not main"],
@@ -120,7 +125,8 @@ const BASH_ASK = [
   [/\b(psql|pg_dump|pg_restore|pg_ctl)\b|postgres(ql)?:\/\/(?![^/@\s]*@?(127\.0\.0\.1|localhost)[:/])/, "database command: confirm it targets a local test server, never production", true],
   [/\bgh\s+(pr\s+merge|api\b[^|;&]*((-X|--method)[\s=]*(PUT|POST|PATCH|DELETE)|\s(-f|-F|--field|--raw-field|--input)\b))|\bgh\s+(release|secret|variable|workflow\s+run|repo\s+(delete|edit))/i, "GitHub write: merges, settings and releases need the owner", true],
   [new RegExp(VC_WORD), "Vercel CLI: deployments need the owner", true],
-  [git(/(commit\b[^|;&]*\s-[a-z]*n[a-z]*(?=\s|$)|\S+[^|;&]*\s--no-verify\b)/), "skipping hooks is not allowed", true, true], // tested on `flagsOnly`
+  [git(/\S+[^|;&]*\s--no-verify\b/), "skipping hooks is not allowed", true],
+  [git(/commit\b[^|;&]*\s-[a-z]*n[a-z]*(?=\s|$)/), "skipping hooks is not allowed", true, true], // -n: tested on `flagsOnly`
   [/\bgit\b[^|;&]*\s(-c\s*|--config-env[=\s])(core\.(hooksPath|fsmonitor|sshCommand)|alias\.[^\s=]*=!)|\bgit\b[^|;&]*\s--config-env[=\s]alias\.|\bGIT_CONFIG_(PARAMETERS|COUNT|KEY_\w*|VALUE_\w*)=/i, "git config on the command line can run arbitrary commands", true],
   [/\bnpm\s+(install|i|add|uninstall|remove|update)\b(?!\s*$)|\bnpm\s+publish\b/, "dependency change: package.json is security-sensitive"],
 ];
@@ -157,8 +163,8 @@ export function decide(input) {
   }
   if (tool === "Bash") {
     const cmd = String(ti.command ?? ""), norm = cmd.replace(/\$(?=["'])|["'\\]/g, ""); // quotes and backslashes must not hide a word: git push origin "main"
-    // Only the text of -m/--message/-F is blanked (a -n inside a message is not the flag); everything else is checked with quotes stripped.
-    const flagsOnly = cmd.replace(/(\s(?:-[a-zA-Z]*[mF]|--message|--file)(?:=|\s*))("[^"]*"|'[^']*'|\S+)/g, '$1""').replace(/["'\\]/g, "");
+    // For the commit -n check only: the text of -m/--message/-F is blanked unless it holds a command substitution; the rest is checked with quotes stripped.
+    const flagsOnly = cmd.replace(/(\s(?:-[a-zA-Z]*[mF]|--message|--file)(?:=|\s*))("[^"]*"|'[^']*'|\S+)/g, (m, flag, arg) => (/\$\(|`/.test(arg) ? m : `${flag}""`)).replace(/["'\\]/g, "");
     const hit = (re) => re.test(cmd) || re.test(norm);
     for (const [re, why] of BASH_DENY) if (hit(re)) return deny(why);
     let first;
@@ -172,8 +178,10 @@ export function decide(input) {
   if (tool === "Grep" || tool === "Glob") {
     const named = [ti.path, ti.glob, tool === "Glob" && ti.pattern].filter((x) => typeof x === "string");
     const dirs = typeof ti.path === "string" ? [ti.path, path.resolve(cwd, ti.path), realAbs(path.resolve(cwd, ti.path)) ?? ""] : [];
-    const home = [...new Set([os.homedir(), "/root"])].map((h) => `${h}/.claude`);
-    if (named.some((x) => SECRET_GLOB.test(x)) || dirs.some((d) => SECRET_DIR.test(d) || home.some((h) => inside(d, h)) || /^(~|\$HOME|\$\{HOME\})\/\.claude(\/|$)/.test(d))) return deny("searching for secret files is not allowed");
+    const homes = [...new Set([os.homedir(), "/root"])], home = homes.map((h) => `${h}/.claude`);
+    const bareHome = dirs.some((d) => d && (/^(~|\$HOME|\$\{HOME\})\/?$/.test(d) || homes.some((h) => h === d || h.startsWith(d.replace(/\/$/, "") + "/")))); // the home directory or an ancestor
+    if (bareHome && !named.some((x) => SECRET_GLOB.test(x) || SECRET_DIR.test(x))) return attended(input) ? ask("searching the home directory reaches credentials") : deny(NEEDS_OWNER + "searching the home directory reaches credentials");
+    if (named.some((x) => SECRET_GLOB.test(x) || SECRET_DIR.test(x)) || dirs.some((d) => SECRET_DIR.test(d) || home.some((h) => inside(d, h)) || /^(~|\$HOME|\$\{HOME\})\/\.claude(\/|$)/.test(d))) return deny("searching for secret files is not allowed");
     return { decision: "allow" };
   }
   const mcp = /^mcp__.+?__(.*)$/.exec(tool);
