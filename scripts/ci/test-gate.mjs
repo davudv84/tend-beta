@@ -9,6 +9,8 @@
 //   --allow-db-skip      the unit job: tests skipped ONLY for want of TEND_TEST_DATABASE_URL are allowed (and the URL is not required), because the
 //                        PostgreSQL job runs every one of those files through this gate with the URL set and no such allowance
 //   --files "<paths>"    run these test files instead of the npm test list (the PostgreSQL job), with --min <n> as the floor
+//   --test-timeout <ms>  passed to the runner: a test (with process isolation, also a test file whose process never exits) that runs longer is
+//                        stopped and fails the gate by name, instead of hanging until the job's timeout
 // Exit 0 only when all of that holds. Used by .github/workflows/security.yml; runs locally the same way:  npm run test:gate
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -23,6 +25,9 @@ const allowDbSkip = process.argv.includes("--allow-db-skip");
 const files = arg("--files");
 const minTests = files ? Number(arg("--min") ?? 1) : policy.minTests;
 const DB_SKIP = /TEND_TEST_DATABASE_URL/;
+const timeout = arg("--test-timeout");
+if (process.argv.includes("--test-timeout") && !/^[1-9]\d*$/.test(timeout ?? "")) { console.error(`test-gate: --test-timeout needs a positive number of milliseconds, not ${timeout}`); process.exit(1); }
+const runnerFlags = `--test --test-reporter=tap${timeout ? ` --test-timeout=${timeout}` : ""}`;
 
 if (!arg("--tap") && process.env.CI && !process.env.TEND_TEST_DATABASE_URL && !allowDbSkip) {
   console.error("test-gate: CI is set but TEND_TEST_DATABASE_URL is not. The PostgreSQL tests must run in CI.");
@@ -33,8 +38,8 @@ if (!arg("--tap") && process.env.CI && !process.env.TEND_TEST_DATABASE_URL && !a
 const cmd = pkg.scripts.test;
 if (!/\bnode\b.*--test\b/.test(cmd)) { console.error(`test-gate: unexpected test script: ${cmd}`); process.exit(1); }
 const withTap = files
-  ? `node --no-warnings --test --test-reporter=tap ${files.split(/\s+/).filter(Boolean).map((f) => JSON.stringify(f)).join(" ")}`
-  : cmd.replace(/--test\b/, "--test --test-reporter=tap");
+  ? `node --no-warnings ${runnerFlags} ${files.split(/\s+/).filter(Boolean).map((f) => JSON.stringify(f)).join(" ")}`
+  : cmd.replace(/--test\b/, runnerFlags);
 if (files && !files.trim()) { console.error("test-gate: --files was given an empty list."); process.exit(1); }
 
 let tap = "", code = 0;
@@ -48,11 +53,19 @@ else {
 const total = (name) => Number(new RegExp(`^# ${name} (\\d+)$`, "m").exec(tap)?.[1] ?? NaN);
 const counts = { tests: total("tests"), pass: total("pass"), fail: total("fail"), cancelled: total("cancelled"), skipped: total("skipped"), todo: total("todo") };
 const skips = [...tap.matchAll(/^\s*ok \d+ - (.*?) # SKIP\s*(.*)$/gm)].map((m) => ({ name: m[1], reason: m[2].trim() }));
+// Node reports a stopped test as cancelled or failed depending on where the limit hit; either fails, and the name is listed here.
+const timedOut = [];
+for (let name = "", lines = tap.split("\n"), i = 0; i < lines.length; i++) {
+  const m = /^\s*not ok \d+ - (.*)$/.exec(lines[i]);
+  if (m) name = m[1];
+  else if (/^\s*failureType: 'testTimeoutFailure'$/.test(lines[i])) timedOut.push(name);
+}
 const allowed = (reason) => policy.allowedSkips.some((a) => reason === a.reason) || (allowDbSkip && DB_SKIP.test(reason));
 const problems = [];
 if (Object.values(counts).some(Number.isNaN)) problems.push("could not read the test summary (did the runner crash?)");
 if (counts.fail > 0) problems.push(`${counts.fail} failed`);
 if (counts.cancelled > 0) problems.push(`${counts.cancelled} cancelled`);
+for (const t of timedOut) problems.push(`timed out after ${timeout ?? "the runner's limit"} ms: "${t}"`);
 if (counts.todo > 0) problems.push(`${counts.todo} marked todo`);
 if (counts.tests < minTests) problems.push(`only ${counts.tests} tests ran; at least ${minTests} are expected (${files ? "--min" : "ci/test-policy.json"})`);
 const bad = skips.filter((s) => !allowed(s.reason));

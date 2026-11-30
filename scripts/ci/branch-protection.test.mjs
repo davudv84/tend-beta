@@ -25,3 +25,15 @@ test("BP-1 every required check is a real workflow job, reported by GitHub Actio
   assert.equal(p.allow_force_pushes, false);
   assert.equal(p.allow_deletions, false);
 });
+
+test("BP-2 security-gate waits for every other job in security.yml, runs even when one was cancelled or skipped, and passes only on success", () => {
+  const wf = read(".github/workflows/security.yml");
+  const jobs = [...wf.slice(wf.indexOf("\njobs:\n")).matchAll(/^ {2}([\w-]+):$/gm)].map((m) => m[1]);
+  const gate = /^ {2}security-gate:\n((?: {4}.*\n|\s*\n)*)/m.exec(wf)?.[1] ?? "";
+  const needs = /^ {4}needs: \[(.*)\]$/m.exec(gate)?.[1].split(",").map((s) => s.trim()) ?? [];
+  assert.deepEqual(needs.sort(), jobs.filter((j) => j !== "security-gate").sort(), "a job missing from needs would not hold the gate");
+  assert.match(gate, /^ {4}if: always\(\)$/m, "a failed or cancelled job still produces a failing gate, never a skipped one");
+  assert.match(gate, /v\.result !== "success"/);
+  assert.match(gate, /process\.exit\(1\)/);
+  assert.doesNotMatch(wf, /^\s*continue-on-error:/m);
+});
