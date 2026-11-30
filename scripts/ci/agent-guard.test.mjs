@@ -543,7 +543,36 @@ test("GUARD-60 MCP: a read prefix with a noun is a read; a second verb is still 
   }
 });
 
-test("GUARD-61 vercel --version, -v, help and whoami are harmless only as the whole segment", () => {
+test("GUARD-62 pg_ctl and pg_isready for the local test PostgreSQL are allowed; everything else stays a database command", () => {
+  const D = "-D /tmp/tend-pgtest/data";
+  all([`runuser -u postgres -- /usr/lib/postgresql/16/bin/pg_ctl ${D} -o '-p 54329 -h 127.0.0.1 -k /tmp/tend-pgtest' -l /tmp/tend-pgtest/server.log -w start`, `pg_ctl ${D} stop`, "pg_ctl status", `pg_ctl restart ${D} -m fast | tail -5`,
+    `/usr/lib/postgresql/16/bin/pg_ctl ${D} -o "-h localhost -p 54329" start`, "pg_isready -h 127.0.0.1 -p 54329", "runuser -u postgres -- /usr/lib/postgresql/16/bin/pg_isready"], "allow");
+  askDeny([`pg_ctl -D /var/lib/postgresql/data start`, `runuser -u root -- pg_ctl ${D} start`, `sudo pg_ctl ${D} start`, `su postgres -c pg_ctl`, `pg_ctl ${D} -h db.example.com start`, `pg_ctl ${D} -o '-h db.example.com' start`, `pg_ctl ${D} -o '-p 5432' start`,
+    `pg_ctl ${D} start; rm -rf x`, `pg_ctl ${D} start && echo x`, `pg_ctl ${D} start | sh`, `pg_ctl ${D} start $(id)`, "pg_ctl -D /tmp/tend-pgtest/../etc start", "pg_ctl -D /tmp/tend-pgtest start", `pg_ctl ${D} promote`, `pg_ctl ${D} kill`, `pg_ctl ${D} start postgres://u@db.example.com/x`,
+    "psql -h 127.0.0.1 -p 54329 postgres", "pg_dump x", "pg_restore x", `/tmp/pg_ctl ${D} start`, "p\"\"g_ctl -D /var/lib/x start"]);
+});
+
+test("GUARD-63 the vercel safe forms hold for the raw and the unquoted command, and never for an empty list", () => {
+  askDeny(["ver\"\"cel deploy", "v\\ercel deploy", "npx v\\ercel deploy", "ver\"\"cel project rm tend", "ver\"\"cel domains rm x", "v\\ercel remove tend --yes", "v\\ercel link --yes", "ver\"\"cel deploy --prebuilt", "vercel whoami && ver''cel env ls"]);
+  all(["vercel whoami", "vercel -v | cat"], "allow");
+});
+
+test("GUARD-64 more glob stems, connectors with or/then, and secret names with a digit or PASSPHRASE", () => {
+  all(["cat ~/.[c]onfig/gh/hosts.yml", "cat ~/.[k]ube/config", "cat ~/.[g]nupg/x", "cat $X_TOKEN2", "cat $APIKEY1", "echo $PASSPHRASE", "echo $MY_PASSPHRASE"], "deny");
+  for (const t of ["get_or_start_sandbox", "get_or_import_project", "get_or_schedule_post", "read_or_share_doc", "list_then_archive"]) {
+    assert.equal(mcp(`mcp__x__${t}`, "default"), "ask", t);
+    assert.equal(mcp(`mcp__x__${t}`, "auto"), "deny", t);
+  }
+});
+
+test("GUARD-65 .ssh, .gnupg and .kube are credential directories for Read, Write and the shell", () => {
+  for (const f of [".ssh/config", ".ssh/known_hosts", ".ssh/id_rsa", ".gnupg/pubring.kbx", ".kube/config", ".kube/cache/x"]) for (const tool of ["Read", "Write"])
+    assert.equal(decide({ tool_name: tool, tool_input: { file_path: path.join("/root", f) }, cwd: root, permission_mode: "default" }).decision, "deny", `${tool} ${f}`);
+  all(["cat ~/.ssh/config", "less ~/.ssh/known_hosts", "head ~/.kube/config", "ls ~/.gnupg", "ls $HOME/.ssh/", "cat ~/.kube/config"], "deny");
+  all(["ssh-keygen -l -f key.pub", "cat docs/ssh.md"], "allow");
+});
+
+test("GUARD-61vercel --version, -v, help and whoami are harmless only as the whole segment", () => {
   all(["vercel --version", "vercel -v", "vercel help", "vercel whoami", "vc whoami", "vercel --version && npm test", "npm test; vercel whoami"], "allow");
   askDeny(["vercel","vercel --version; vercel deploy", "vercel whoami x", "echo $(vercel whoami)", "vercel -v | vercel deploy", "vercel \"--version\""]);
   all(["vercel -v --prod", "vercel help alias"], "deny");

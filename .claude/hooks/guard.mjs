@@ -16,7 +16,7 @@ const SENSITIVE = [
   /^DEPLOY_CHECK_ONLY$/, /^\.vercelignore$/, /^vercel\.json$/, /^package(-lock)?\.json$/, /^\.claude\//i, /^CLAUDE\.md$/i, /^AGENTS\.md$/i, /^\.git\//, /^\.mcp\.json$/, /^\.husky\//, /^\.npmrc$/,
 ];
 /** Never: secrets in files. */
-const SECRET_FILE = /(^|\/)(\.env(?!\.(example|sample|template)$)(\.[\w.-]+)?|\.vercel\/[^/]+|[^/]*\.pem|id_[a-z0-9]+|\.credentials\.json|\.config\/gh\/hosts\.yml|\.git-credentials|\.netrc|\.pgpass|\.npmrc|\.docker\/config\.json|\.aws\/credentials)$/i;
+const SECRET_FILE = /(^|\/)(\.env(?!\.(example|sample|template)$)(\.[\w.-]+)?|\.vercel\/[^/]+|[^/]*\.pem|id_[a-z0-9]+|\.credentials\.json|\.config\/gh\/hosts\.yml|\.git-credentials|\.netrc|\.pgpass|\.npmrc|\.docker\/config\.json|\.aws\/credentials|\.(?:ssh|gnupg|kube)\/.+)$/i;
 
 const deny = (why) => ({ decision: "deny", why });
 const ask = (why) => ({ decision: "ask", why });
@@ -108,18 +108,49 @@ const TOKEN = String.raw`(?:^|[\s"'/<=({,])`;
 const END = String.raw`(?=$|[|;&)}\n\x60<>#]|\d+[<>])`;
 // A variable whose name says secret (PWD and OLDPWD exactly are not).
 // Secret = any _-segment is a secret word (KEY_ID, X_AUTH_Y), or the whole name ends in one (ACCESSKEY, DBPASS, PGPASSWORD). So AUTHOR, KEYBOARD, TOKENIZER are fine; MONKEY is an accepted false positive.
-const SECRET_VAR = String.raw`(?!(?:OLDPWD|PWD)(?!\w))(?:(?:\w*_)?(?:TOKEN|SECRET|KEY|PASS|PASSWORD|PWD|CRED|CREDENTIALS|AUTH)(?:_\w*)?|\w*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PWD|CRED|CREDENTIALS?|AUTH)(?:S|FILE)?|\w*DATABASE_URL(?:_\w*)?)(?!\w)`;
+const SECRET_VAR = String.raw`(?!(?:OLDPWD|PWD)(?!\w))(?:(?:\w*_)?(?:TOKEN|SECRET|KEY|PASS|PASSWORD|PASSPHRASE|PWD|CRED|CREDENTIALS|AUTH)(?:_\w*)?|\w*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|PASS|PWD|CRED|CREDENTIALS?|AUTH)(?:S|FILE|\d+)?|\w*DATABASE_URL(?:_\w*)?)(?!\w)`;
 const SECRET_USE = String.raw`\$\{?${SECRET_VAR}`;
 // Commands that print or send their arguments: a secret variable must not reach them (echo/printf are in the rule below).
 const SINK = "cat|tac|tee|curl|wget|nc|ncat|netcat|socat|telnet|base64|xxd|hexdump|head|tail|less|strings|openssl";
 const VC_RE = new RegExp(VC_WORD);
 // Harmless only when it is the whole segment: vercel --version, -v, help, whoami.
-const vcSafe = (cmd) => cmd.split(/&&|\|\||[;|&\n]/).filter((s) => VC_RE.test(s)).every((s) => /^\s*(?:vercel|vc)\s+(?:--version|-v|help|whoami)\s*$/.test(s));
+const vcSafe = (cmd) => { const segs = cmd.split(/&&|\|\||[;|&\n]/).filter((s) => VC_RE.test(s)); return segs.length > 0 && segs.every((s) => /^\s*(?:vercel|vc)\s+(?:--version|-v|help|whoami)\s*$/.test(s)); };
+const DB_RE = /\b(psql|pg_dump|pg_restore|pg_ctl)\b|postgres(ql)?:\/\/(?![^/@\s]*@?(127\.0\.0\.1|localhost)[:/])/;
+// The local test PostgreSQL only: [runuser -u postgres --] [/usr/lib/postgresql/N/bin/]pg_ctl start|stop|status|restart, every token on an allowlist
+// (data dir, log and socket dir under /tmp/tend-pgtest, hosts 127.0.0.1/localhost, port 54329), optionally `| tail -N`. Anything else is the database rule.
+const TESTDIR = /^\/tmp\/tend-pgtest(?:\/(?!\.\.?(?:\/|$))[\w.-]+)*$/;
+const TESTSUB = (p) => TESTDIR.test(p) && p !== "/tmp/tend-pgtest";
+const pgOptions = (o) => { // the -o '...' string
+  const t = o.trim().split(/\s+/).filter(Boolean);
+  for (let i = 0; i < t.length; i++) {
+    const m = /^-([phk])(.*)$/.exec(t[i]); if (!m) return false;
+    const v = m[2] || t[++i] || "";
+    if (m[1] === "p" ? v !== "54329" : m[1] === "h" ? !(["127.0.0.1", "localhost"].includes(v) || TESTDIR.test(v)) : !TESTDIR.test(v)) return false;
+  }
+  return true;
+};
+function pgLocal(cmd) {
+  const m = /^\s*(?:runuser -u postgres -- )?(?:\/usr\/lib\/postgresql\/\d+\/bin\/)?pg_ctl((?:\s[^|]*)?)(?:\|\s*tail(?:\s+-\d+)?)?\s*$/.exec(cmd);
+  if (!m || /[;&|`$<>\\(){}\n]|:\/\//.test(m[1])) return false;
+  const t = m[1].match(/'[^']*'|"[^"]*"|\S+/g) ?? [], unq = (s) => s.replace(/^(['"])(.*)\1$/, "$2");
+  let actions = 0;
+  for (let i = 0; i < t.length; i++) {
+    const a = unq(t[i]);
+    if (["start", "stop", "status", "restart"].includes(a)) actions++;
+    else if (a === "-D") { if (!TESTSUB(unq(t[++i] ?? ""))) return false; }
+    else if (a === "-l") { if (!TESTSUB(unq(t[++i] ?? ""))) return false; }
+    else if (a === "-o") { if (!pgOptions(unq(t[++i] ?? ""))) return false; }
+    else if (a === "-m") { if (!["smart", "fast", "immediate"].includes(unq(t[++i] ?? ""))) return false; }
+    else if (a === "-t") { if (!/^\d+$/.test(unq(t[++i] ?? ""))) return false; }
+    else if (!["-w", "-W", "-s"].includes(a)) return false;
+  }
+  return actions === 1;
+}
 const BASH_DENY = [
   [git(/push\b[^|;&]*\s(\+?(refs\/heads\/)?(main|master)\b|\S*:(refs\/heads\/)?(main|master)\b)/), "pushing to main is never done by an agent: open a pull request"],
   [git(/push\b[^|;&]*\s(--force\b|--force-with-lease\b|-[a-z]*[fd][a-z]*(?=\s|$)|--mirror\b|--delete\b|--all\b|:[^\s:]|\+\S)/), "force push, mirror, --all and remote deletes are not allowed"],
   [new RegExp(String.raw`${VC_WORD}[^|;&]*${VC_FLAGS}|${VC_FLAGS}[^|;&]*${VC_WORD}`), "production deploys and Vercel environment changes need the owner"],
-  [new RegExp(String.raw`${TOKEN}(\.env(?!\w)(?!\.(example|sample|template)(?![\w-]))|\.(?:\{|\[[^\]\s"']*\](?:nv|etrc|ercel|gpass|ws[\/\s"']|sh[\/\s"']|redentials|it-cred|ocker|pmrc|[^\s"']?[*?\[{])|e[^\s"']{0,2}[*?\[{])|id_(?:rsa|ed25519|ecdsa|dsa|[^\s"'/]{0,3}[*?\[{])|\.vercel(?![\w.-])|\.(?:credentials\.json|netrc|pgpass|npmrc|git-credentials)(?![\w-])|\.config\/gh\/hosts\.yml|\.docker\/config\.json|\.aws\/credentials|\.n[?*]trc|\.git-cred[\w.-]*[*?]|\.aws\/cred[\w.-]*[*?]|\.config\/gh\/h[\w.-]*[*?]|i[?*]_rsa|\.cred[\w.-]*[*?])|\.pem(?![\w-])`), "secret files (.env*, .vercel/, *.pem, ssh keys) are not read from the shell"],
+  [new RegExp(String.raw`${TOKEN}(\.env(?!\w)(?!\.(example|sample|template)(?![\w-]))|\.(?:\{|\[[^\]\s"']*\](?:nv|etrc|ercel|gpass|ws[\/\s"']|sh[\/\s"']|redentials|it-cred|ocker|pmrc|onfig\/gh|ube|nupg|[^\s"']?[*?\[{])|e[^\s"']{0,2}[*?\[{])|id_(?:rsa|ed25519|ecdsa|dsa|[^\s"'/]{0,3}[*?\[{])|\.vercel(?![\w.-])|\.(?:credentials\.json|netrc|pgpass|npmrc|git-credentials)(?![\w-])|\.config\/gh\/hosts\.yml|\.docker\/config\.json|\.aws\/credentials|\.(?:ssh|gnupg|kube)(?![\w-])|\.n[?*]trc|\.git-cred[\w.-]*[*?]|\.aws\/cred[\w.-]*[*?]|\.config\/gh\/h[\w.-]*[*?]|i[?*]_rsa|\.cred[\w.-]*[*?])|\.pem(?![\w-])`), "secret files (.env*, .vercel/, *.pem, ssh keys) are not read from the shell"],
   [/\bgh\s+auth\s+(token\b|status\b[^|;&]*\s-[a-z]*t[a-z]*(?=\s|$))|--show-token\b/, "this prints a credential"],
   [new RegExp(String.raw`(?<![\w.:-])(?:print` + String.raw`env|env)(?:\s+(?:--(?:unset|chdir|split-string)\s+\S+|-[0-9a-zA-Z]*[uCS]\s+\S+|-\S*))*\s*${END}|\bexport\s+-p\b|\b(declare|typeset)\s+-[a-z]*[xp]|(?<![\w.:-])(set|export)\s*${END}|\bcompgen\s+-[a-z]*v|\/proc\/[^\s]*\/environ|\b(node|nodejs|bun|deno)\b[^|;&]*\s-[a-z]*[ep]\b[^|&]*process\.env(?![\w.\[])|\bpython3?\b[^|;&]*\s-c\b[^|&]*os\.environ(?!\[|\.get\b)`), "dumping the environment can print secrets"],
   [new RegExp(String.raw`(?<![\w.:-])print` + String.raw`env\s+(?:-\S+\s+)*${SECRET_VAR}|\b(?:echo|printf)\b[^|;&\n]*\$\{?${SECRET_VAR}`, "i"), "reading a secret variable"],
@@ -135,7 +166,7 @@ const BASH_ASK = [
   [git(/(reset\s+--hard|clean\b[^|;&]*\s-[a-z]*f|branch\s+-D|worktree\s+remove\s+--force|checkout\s+(--\s|\.(\s|$))|restore\b(?![^|;&]*(--staged|\s-S\b)))/), "destructive git command", true],
   [/\brm(?=\s)(?=[^|;&\n]*\s(-[a-z]*r[a-z]*|--recursive)(?=\s|$))|\bfind\b[^|;&]*\s-delete\b|\bshred\b|\btruncate\s+-s/i, "destructive file command", (c) => !safeRm(c)],
   [/\b(drop\s+(table|database|schema|role|owned)|truncate\s+table|delete\s+from|alter\s+role|grant\s|revoke\s)/i, "database write or permission change", true],
-  [/\b(psql|pg_dump|pg_restore|pg_ctl)\b|postgres(ql)?:\/\/(?![^/@\s]*@?(127\.0\.0\.1|localhost)[:/])/, "database command: confirm it targets a local test server, never production", true],
+  [DB_RE, "database command: confirm it targets a local test server, never production", true],
   [/\bgh\s+(pr\s+merge|api\b[^|;&]*((-X|--method)[\s=]*(PUT|POST|PATCH|DELETE)|\s(-f|-F|--field|--raw-field|--input)\b))|\bgh\s+(release|secret|variable|workflow\s+run|repo\s+(delete|edit))/i, "GitHub write: merges, settings and releases need the owner", true],
   [VC_RE, "Vercel CLI: deployments need the owner", true],
   [git(/\S+[^|;&]*\s--no-verify\b/), "skipping hooks is not allowed", true],
@@ -152,7 +183,7 @@ const MCP_NOUN = new Set(["import", "start", "edit", "post", "run", "stop", "sch
 function mcpWrite(n) {
   const m = /^(?:get|list|read|view|search|describe)[_-](.+)$/.exec(n);
   if (!m) return MCP_WRITE.test(n);
-  return /(^|[_-])and([_-]|$)/.test(m[1]) || MCP_WRITE.test(m[1].split(/[_-]/).filter((x) => !MCP_NOUN.has(x)).join("_"));
+  return /(^|[_-])(and|or|then)([_-]|$)/.test(m[1]) || MCP_WRITE.test(m[1].split(/[_-]/).filter((x) => !MCP_NOUN.has(x)).join("_"));
 }
 /** Secrets named in a Grep/Glob path or glob. */
 /** Directories that hold credentials: no Grep/Glob under them (the project's own .claude is fine, ~/.claude is not). */
@@ -188,7 +219,7 @@ export function decide(input) {
     const hit = (re) => re.test(cmd) || re.test(norm);
     for (const [re, why] of BASH_DENY) if (hit(re)) return deny(why);
     let first;
-    for (const [re, why, crit, unq] of BASH_ASK) if (re === VC_RE && vcSafe(cmd)) continue; else if (unq ? re.test(flagsOnly) : hit(re)) {
+    for (const [re, why, crit, unq] of BASH_ASK) if ((re === VC_RE && vcSafe(cmd) && vcSafe(norm)) || (re === DB_RE && pgLocal(cmd))) continue; else if (unq ? re.test(flagsOnly) : hit(re)) {
       if (!attended(input) && (typeof crit === "function" ? crit(cmd) : crit)) return deny(NEEDS_OWNER + why);
       first ??= ask(why);
     }
