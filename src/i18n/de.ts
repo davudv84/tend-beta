@@ -1211,17 +1211,8 @@ export const de: Dict = {
       body: "Wenn eine Regel „erst fragen“ sagt, wartet die Anfrage mit ihrem genauen Text, bis Sie sie einmal erlauben oder ablehnen.",
       link: "So funktionieren Freigaben",
       alt: "TENDs Übersicht mit einer wartenden Anfrage: Claude Code möchte git push origin feature/discount-codes ausführen, mit Einmal erlauben und Nicht erlauben.",
+      phoneAlt: "TEND auf dem Handy: Claude Code möchte einen Befehl ausführen. Die genaue Anfrage steht da, mit Einmal erlauben und Nicht erlauben.",
       callouts: { request: "Die genaue Anfrage, Wort für Wort.", rule: "Die Regel, die sie angehalten hat.", once: "Einmal erlauben führt sie einmal aus." },
-    },
-    start: {
-      title: "In drei Schritten starten.",
-      body: "Vom leeren Arbeitsbereich zur ersten freigegebenen Aktion in wenigen Minuten.",
-      steps: [
-        { title: "Konto anlegen", body: "Ihr eigener Arbeitsbereich, zum Testen mit fiktiven Daten.", demo: "Oder sehen Sie sich zuerst die schreibgeschützte Demo mit Beispiel-Agenten an." },
-        { title: "Agent verbinden", body: "Die geführte Einrichtung gibt ihm einen eigenen Schlüssel und führt eine echte Testaktion aus." },
-        { title: "Regeln wählen", body: "Alles beginnt gesperrt. Erlauben, erst fragen oder nie, Werkzeug für Werkzeug." },
-      ],
-      docs: "Zur Einrichtungsanleitung",
     },
     works: {
       title: "Für die Agenten, die Sie schon nutzen.",
@@ -1230,6 +1221,9 @@ export const de: Dict = {
       groups: { agents: "Agenten und Modelle", frameworks: "Frameworks", protocols: "Protokolle" },
       notTested: "Umgesetzt, noch nicht verifiziert",
       planned: "Geplant",
+      note: (n: number, date: string) => `${n} Integrationen von TENDs eigener Testsuite verifiziert, letzter Lauf ${date}. Das ist interne Prüfung, keine unabhängige Zertifizierung.`,
+      generic: "Andere Agenten, die MCP, HTTP oder eine OpenAI-kompatible API sprechen, lassen sich genauso anbinden. Verifiziert sind sie erst mit einem eigenen Lauf.",
+      docs: "Anleitung zum Verbinden",
       report: "Verifizierungsbericht",
     },
     trust: {
