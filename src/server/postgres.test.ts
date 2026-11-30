@@ -592,3 +592,12 @@ test("an instance on schema 9 with data (what the current beta deployment runs) 
     await admin.end();
   }
 });
+
+test("tx refuses a timeoutMs that would switch the server limit off or is not a plain integer in range (no database needed: it fails before connecting)", async () => {
+  const db = await postgres("postgres://u:p@127.0.0.1:1/none");
+  try {
+    for (const timeoutMs of [0, -1, Number.NaN, 1.5, 400_000, 99, Infinity]) await assert.rejects(db.tx(async () => "ran", { timeoutMs }), /timeoutMs must be an integer/, String(timeoutMs));
+  } finally {
+    await db.close();
+  }
+});

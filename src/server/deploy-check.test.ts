@@ -135,19 +135,21 @@ test("DEPLOY-PG probes on real PostgreSQL: a clean runtime login passes, every e
   const host = new URL(URL_).hostname;
   if (!["127.0.0.1", "localhost", "::1", "[::1]"].includes(host)) throw new Error("TEND_TEST_DATABASE_URL must point at this machine");
   const admin = new pg.Client({ connectionString: URL_ });
-  await admin.connect();
   const tag = randomBytes(4).toString("hex"), name = `tend_dc_${tag}`, owner = `tend_dco_${tag}`, login = `tend_dcr_${tag}`, bypass = `tend_dcb_${tag}`;
   const urlFor = (user: string) => { const u = new URL(URL_); u.username = user; u.password = ROLE_PW; u.pathname = `/${name}`; return u.toString(); };
   const targets = { db: name, runtimeUser: login, migrateUser: owner };
+  let ownerDb: Awaited<ReturnType<typeof postgres>> | undefined;
   try {
+    await admin.connect();
     await admin.query(`CREATE ROLE ${owner} LOGIN PASSWORD '${ROLE_PW}' NOSUPERUSER CREATEDB CREATEROLE NOBYPASSRLS`); // like neondb_owner
     await admin.query(`CREATE DATABASE ${name} OWNER ${owner}`);
     await admin.query(`CREATE ROLE ${login} LOGIN PASSWORD '${ROLE_PW}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`);
     await admin.query(`GRANT CONNECT ON DATABASE ${name} TO ${login}`);
     const inDb = new pg.Client({ connectionString: (() => { const u = new URL(URL_); u.pathname = `/${name}`; return u.toString(); })() });
-    await inDb.connect();
-    await inDb.query("REVOKE CREATE ON SCHEMA public FROM PUBLIC"); // PostgreSQL 15+ and Neon default; older test servers need it said
-    await inDb.end();
+    try {
+      await inDb.connect();
+      await inDb.query("REVOKE CREATE ON SCHEMA public FROM PUBLIC"); // PostgreSQL 15+ and Neon default; older test servers need it said
+    } finally { await inDb.end().catch(() => {}); }
 
     // 1. empty database: runtime clean; owner sees version 0 and 26 pending, refused without approval, accepted with it
     const rt0 = await readOnly(urlFor(login), (all) => probeRuntime(all, targets));
@@ -166,7 +168,7 @@ test("DEPLOY-PG probes on real PostgreSQL: a clean runtime login passes, every e
     // 2. the probe connection really is read-only: a write through the same `all` is refused by PostgreSQL
     await assert.rejects(readOnly(urlFor(owner), (all) => all("CREATE TABLE should_not_exist (i int)")), /read-only transaction/);
     // and the server's own wrapper (db.ts: tx + SET TRANSACTION READ ONLY after the transaction's SET LOCALs) is read-only too
-    const ownerDb = await postgres(urlFor(owner));
+    ownerDb = await postgres(urlFor(owner));
     await assert.rejects(ownerDb.tx(async (q) => { await q.exec("SET TRANSACTION READ ONLY"); await q.exec("CREATE TABLE should_not_exist (i int)"); }), /read-only transaction/);
     assert.equal(await tables(), 0);
 
@@ -174,6 +176,7 @@ test("DEPLOY-PG probes on real PostgreSQL: a clean runtime login passes, every e
     await migrate(ownerDb);
     await ownerDb.exec(runtimeGrantsSql(login));
     await ownerDb.close();
+    ownerDb = undefined;
     const ow1 = await readOnly(urlFor(owner), (all) => probeOwner(all, targets));
     assert.deepEqual(ow1.problems, []); assert.equal(ow1.version, MIGRATIONS.length); assert.equal(ow1.pending, 0);
     const rt1 = await readOnly(urlFor(login), (all) => probeRuntime(all, targets));
@@ -241,9 +244,10 @@ test("DEPLOY-PG probes on real PostgreSQL: a clean runtime login passes, every e
     leaksNothing([...rt1.facts, ...ow1.facts, ...wrong.problems]);
     for (const s of [...rt1.facts, ...ow1.facts]) assert.ok(!s.includes(ROLE_PW), "no password in the report");
   } finally {
+    await ownerDb?.close().catch(() => {});
     await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`).catch(() => {});
     for (const r of [login, bypass, owner]) await admin.query(`DROP ROLE IF EXISTS ${r}`).catch(() => {});
-    await admin.end();
+    await admin.end().catch(() => {});
   }
 });
 
@@ -367,18 +371,18 @@ test("DEPLOY-14 the owner probe's lists are exactly what migrations 1–26 creat
 
 test("DEPLOY-PG-OWNER a database the owner does not own, no CREATE in public, and objects of another role are all caught before migrating", { skip }, async () => {
   const admin = new pg.Client({ connectionString: URL_ });
-  await admin.connect();
   const tag = randomBytes(4).toString("hex"), name = `tend_dco2_${tag}`, owner = `tend_dco2o_${tag}`, other = `tend_dco2x_${tag}`;
   const superName = decodeURIComponent(new URL(URL_).username); // "tend_test" locally, "postgres" in CI
   const urlFor = (user: string) => { const u = new URL(URL_); u.username = user; u.password = ROLE_PW; u.pathname = `/${name}`; return u.toString(); };
   const asSuper = async (sql: string) => { const u = new URL(URL_); u.pathname = `/${name}`; const c = new pg.Client({ connectionString: u.toString() }); await c.connect(); try { await c.query(sql); } finally { await c.end(); } };
   try {
+    await admin.connect();
     await admin.query(`CREATE ROLE ${owner} LOGIN PASSWORD '${ROLE_PW}' NOSUPERUSER CREATEDB CREATEROLE NOBYPASSRLS`);
     await admin.query(`CREATE ROLE ${other} NOLOGIN`);
     await admin.query(`CREATE DATABASE ${name}`); // owned by the test superuser, not by the migration login
     await asSuper("REVOKE CREATE ON SCHEMA public FROM PUBLIC");
     const r1 = await readOnly(urlFor(owner), (all) => probeOwner(all, { db: name, migrateUser: owner }, { allowMigrations: true }));
-    assert.ok(r1.problems.some((p) => new RegExp(`${owner} does not own database ${name} \\(its owner is ${superName}\\)`).test(p)), r1.problems.join(" | "));
+    assert.ok(r1.problems.some((p) => new RegExp(`${owner} does not own database ${name} \\(its owner is ${superName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\)`).test(p)), r1.problems.join(" | "));
     assert.ok(r1.problems.some((p) => /may not CREATE in schema public/.test(p)));
     assert.ok(r1.problems.some((p) => /may not grant USAGE on schema public/.test(p)));
     // the owner owns the database now, but another role's table and function sit where the migrations will create theirs
@@ -392,7 +396,7 @@ test("DEPLOY-PG-OWNER a database the owner does not own, no CREATE in public, an
   } finally {
     await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`).catch(() => {});
     for (const r of [other, owner]) await admin.query(`DROP ROLE IF EXISTS ${r}`).catch(() => {});
-    await admin.end();
+    await admin.end().catch(() => {});
   }
 });
 

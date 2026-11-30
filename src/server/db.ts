@@ -681,6 +681,8 @@ const MIGRATE_TIMEOUT_MS = 300_000;
 export async function migrate(db: DB) {
   await db.tx(async (q) => {
     await q.get("SELECT pg_advisory_xact_lock(?)", LOCK.MIGRATE);
+    // After the advisory lock (lock_timeout applies to it too): an ALTER TABLE must not queue behind live traffic, and block it, for the whole 300 s.
+    await q.exec("SET LOCAL lock_timeout = '10s'");
     await q.exec("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at BIGINT NOT NULL)");
     const done = new Set((await q.all<{ version: number }>("SELECT version FROM schema_migrations")).map((r) => r.version));
     // TEND's tables with no migration history (a schema-only copy, a restore that left schema_migrations out, a database set up by hand): there
@@ -792,6 +794,8 @@ export async function postgres(url: string): Promise<DB> {
   // memory limits, search_path, tend.*). pg_temp objects cannot be created (TEMPORARY is revoked) and would be searched last anyway.
   const CLEAN = "SELECT pg_advisory_unlock_all(); RESET ALL";
   const tx: DB["tx"] = async (fn, opts) => {
+    // Fail closed: 0 would switch the server limit off, NaN/fractions would be interpolated into SET LOCAL.
+    if (!(opts?.timeoutMs === undefined || (Number.isSafeInteger(opts.timeoutMs) && opts.timeoutMs >= 100 && opts.timeoutMs <= 300_000))) throw new Error("tx: timeoutMs must be an integer from 100 to 300000");
     const ms = opts?.timeoutMs ?? limit;
     const client = await pool.connect();
     let clean = false;

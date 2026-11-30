@@ -21,32 +21,45 @@ const asTenant = <T>(ws: string, fn: () => Promise<T>) => withRequestContext(asy
 const noContext = <T>(fn: () => Promise<T>) => withRequestContext(fn);
 const code = async (p: Promise<unknown>) => { try { await p; return "OK"; } catch (e) { return e instanceof HttpError ? e.code : ((e as { code?: string }).code ?? (e as Error).message.slice(0, 80)); } };
 
+const restoreKey = (saved: string | undefined) => { if (saved === undefined) delete process.env.TEND_CONTEXT_KEY; else process.env.TEND_CONTEXT_KEY = saved; };
+
 async function world() {
   const host = new URL(URL_).hostname;
   if (!["127.0.0.1", "localhost", "::1", "[::1]"].includes(host)) throw new Error("TEND_TEST_DATABASE_URL must point at this machine");
   const admin = new pg.Client({ connectionString: URL_ });
   await admin.connect();
   const name = `tend_rls_${randomBytes(5).toString("hex")}`, role = `tend_rt_${randomBytes(4).toString("hex")}`;
-  await admin.query(`CREATE DATABASE ${name}`);
   const u = new URL(URL_); u.pathname = `/${name}`;
-  const db = await postgres(u.toString());
-  await migrate(db);
-  await Promise.all(Array.from({ length: 6 }, () => db.get("SELECT pg_sleep(0.05)")));
-  // two tenants with one of everything, created as the owner (before isolation is on)
-  await db.run("INSERT INTO workspaces (id, name, created_at) VALUES ('wa', 'A', 0), ('wb', 'B', 0)");
-  const A = await registerAgent(db, { name: "alpha", model: "m", provider: "Custom" }, "u", "wa");
-  const B = await registerAgent(db, { name: "bravo", model: "m", provider: "Custom" }, "u", "wb");
-  for (const x of [A, B]) await setPolicy(db, x.agent.id, [{ tool: "wire", action: "send", effect: "approve" }], "enforce");
-  const bAgent = (await agentByKey(db, B.apiKey))!;
-  const bAuth = (await requestAuthorization(db, bAgent, PAY, null)).view.id;
-  await db.run("INSERT INTO users (id, email, password_hash, workspace_id, created_at, password_changed_at) VALUES ('ua', 'a@example.com', 'x', 'wa', 0, 0), ('ub', 'b@example.com', 'x', 'wb', 0, 0)");
-  await db.run("INSERT INTO notifications (id, workspace_id, kind, dedup_key, created_at, updated_at, push) VALUES ('na', 'wa', 'test', 'k', 0, 0, 'none'), ('nb', 'wb', 'test', 'k', 0, 0, 'none')");
-  await db.run("INSERT INTO central_policies (id, name, policy, version, created_at, updated_at, workspace_id) VALUES ('cpb', 'B', '[]', 1, 0, 0, 'wb')");
-  await enableIsolation(db, role);
-  return {
-    db, A, B, bAuth, role,
-    close: async () => { await db.close(); await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`); await admin.query(`DROP ROLE IF EXISTS ${role}`).catch(() => {}); await admin.end(); },
-  };
+  let db: DB | undefined;
+  try {
+    await admin.query(`CREATE DATABASE ${name}`);
+    db = await postgres(u.toString());
+    const d = db;
+    await migrate(d);
+    await Promise.all(Array.from({ length: 6 }, () => d.get("SELECT pg_sleep(0.05)")));
+    // two tenants with one of everything, created as the owner (before isolation is on)
+    await d.run("INSERT INTO workspaces (id, name, created_at) VALUES ('wa', 'A', 0), ('wb', 'B', 0)");
+    const A = await registerAgent(d, { name: "alpha", model: "m", provider: "Custom" }, "u", "wa");
+    const B = await registerAgent(d, { name: "bravo", model: "m", provider: "Custom" }, "u", "wb");
+    for (const x of [A, B]) await setPolicy(d, x.agent.id, [{ tool: "wire", action: "send", effect: "approve" }], "enforce");
+    const bAgent = (await agentByKey(d, B.apiKey))!;
+    const bAuth = (await requestAuthorization(d, bAgent, PAY, null)).view.id;
+    await d.run("INSERT INTO users (id, email, password_hash, workspace_id, created_at, password_changed_at) VALUES ('ua', 'a@example.com', 'x', 'wa', 0, 0), ('ub', 'b@example.com', 'x', 'wb', 0, 0)");
+    await d.run("INSERT INTO notifications (id, workspace_id, kind, dedup_key, created_at, updated_at, push) VALUES ('na', 'wa', 'test', 'k', 0, 0, 'none'), ('nb', 'wb', 'test', 'k', 0, 0, 'none')");
+    await d.run("INSERT INTO central_policies (id, name, policy, version, created_at, updated_at, workspace_id) VALUES ('cpb', 'B', '[]', 1, 0, 0, 'wb')");
+    await enableIsolation(d, role);
+    return {
+      db: d, A, B, bAuth, role,
+      close: async () => { await d.close(); await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`); await admin.query(`DROP ROLE IF EXISTS ${role}`).catch(() => {}); await admin.end().catch(() => {}); },
+    };
+  } catch (e) {
+    // A failed setup must not leave a pool, the admin connection, the database or the role behind: open handles keep CI alive.
+    await db?.close().catch(() => {});
+    await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`).catch(() => {});
+    await admin.query(`DROP ROLE IF EXISTS ${role}`).catch(() => {});
+    await admin.end().catch(() => {});
+    throw e;
+  }
 }
 
 test("RLS-1 start-up: isolation is on, every transaction runs as a role that is not a superuser, has no BYPASSRLS and owns nothing", { skip }, async () => {
@@ -119,10 +132,11 @@ test("RLS-4 no cross-request contamination on the pool: 200 interleaved requests
 
 test("RLS-5 negative controls: with row-level security switched off on one table, the leak appears and start-up refuses; the known owner-login gap (RESET ROLE) is real", { skip }, async () => {
   const w = await world();
+  let owner: DB | undefined;
   try {
     // owner switches RLS off on agents (as a broken migration would): the same tenant query now leaks B's agent
     await asSystem(async () => {}); // (no-op: the owner acts below through a separate owner pool)
-    const owner = await postgres(new URL(URL_.replace(/\/[^/]*$/, `/${(await w.db.get<{ d: string }>("SELECT current_database() AS d"))!.d}`)).toString());
+    owner = await postgres(new URL(URL_.replace(/\/[^/]*$/, `/${(await w.db.get<{ d: string }>("SELECT current_database() AS d"))!.d}`)).toString());
     await owner.exec("ALTER TABLE agents DISABLE ROW LEVEL SECURITY");
     const leaked = await asTenant("wa", () => w.db.get("SELECT id FROM agents WHERE id = ?", w.B.agent.id));
     assert.ok(leaked, "the test detects the missing policy: without RLS on agents, tenant A reads B's agent");
@@ -134,21 +148,21 @@ test("RLS-5 negative controls: with row-level security switched off on one table
     // and leave the runtime role. The policies stop the application's own mistakes, not SQL injection; see docs/database-roles.md.
     const escaped = await asTenant("wa", () => w.db.tx(async (q) => { await q.exec("RESET ROLE"); return q.get<{ n: number }>("SELECT COUNT(*)::int AS n FROM agents"); }));
     assert.equal(escaped!.n, 2, "KNOWN GAP (owner login): RESET ROLE escapes. With a restricted login role (RLS-6) it does not.");
-    await owner.close();
-  } finally { await w.close(); }
+  } finally { await owner?.close().catch(() => {}); await w.close(); }
 });
 
 test("RLS-6 with a restricted LOGIN role (DATABASE_MIGRATE_URL split), RESET ROLE and set_config do not escape the tenant boundary... except tend.system, which is a setting", { skip }, async () => {
   const w = await world();
   const admin = new pg.Client({ connectionString: URL_ });
-  await admin.connect();
   const login = `tend_login_${randomBytes(4).toString("hex")}`;
   let rt: DB | undefined;
+  let owner: DB | undefined;
   try {
+    await admin.connect();
     const dbName = (await w.db.get<{ d: string }>("SELECT current_database() AS d"))!.d;
     await admin.query(`CREATE ROLE ${login} LOGIN PASSWORD '${ROLE_PW}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`);
     await admin.query(`GRANT CONNECT ON DATABASE ${dbName} TO ${login}`);
-    const owner = await postgres(new URL(URL_.replace(/\/[^/]*$/, `/${dbName}`)).toString());
+    owner = await postgres(new URL(URL_.replace(/\/[^/]*$/, `/${dbName}`)).toString());
     await owner.exec(runtimeGrantsSql(login));
     await owner.close();
     const u = new URL(URL_); u.pathname = `/${dbName}`; u.username = login;
@@ -160,7 +174,7 @@ test("RLS-6 with a restricted LOGIN role (DATABASE_MIGRATE_URL split), RESET ROL
     // the residual gap, stated as a test: SQL in the session can raise tend.system (a setting, not a privilege)
     const raised = await asTenant("wa", () => rt!.tx(async (q) => { await q.exec("SELECT set_config('tend.system', 'on', true)"); return q.get<{ n: number }>("SELECT COUNT(*)::int AS n FROM agents"); }));
     assert.equal(raised!.n, 2, "KNOWN GAP: an attacker who can run SQL in the application's session can raise the system setting; RLS is not a defence against SQL injection here");
-  } finally { await rt?.close().catch(() => {}); await w.close(); await admin.query(`DROP OWNED BY ${login}`).catch(() => {}); await admin.query(`DROP ROLE IF EXISTS ${login}`).catch(() => {}); await admin.end(); }
+  } finally { await owner?.close().catch(() => {}); await rt?.close().catch(() => {}); await w.close(); await admin.query(`DROP OWNED BY ${login}`).catch(() => {}); await admin.query(`DROP ROLE IF EXISTS ${login}`).catch(() => {}); await admin.end().catch(() => {}); }
 });
 
 test("RLS-7 the audit hash chain stays one global chain when tenants write interleaved under row-level security", { skip }, async () => {
@@ -178,10 +192,10 @@ test("RLS-7 the audit hash chain stays one global chain when tenants write inter
 
 test("RLS-8 start-up refuses a loose policy, a runtime role that is a member of the owner, and works for a non-superuser owner with CREATEROLE (the Neon-style setup)", { skip }, async () => {
   const admin = new pg.Client({ connectionString: URL_ });
-  await admin.connect();
   const name = `tend_rls8_${randomBytes(5).toString("hex")}`, owner = `tend_own_${randomBytes(4).toString("hex")}`, rt = `tend_rt8_${randomBytes(4).toString("hex")}`;
   let db: DB | undefined;
   try {
+    await admin.connect();
     // a NON-superuser schema owner that may create roles, like a managed provider's default database owner
     await admin.query(`CREATE ROLE ${owner} LOGIN PASSWORD '${ROLE_PW}' NOSUPERUSER CREATEDB CREATEROLE NOBYPASSRLS`);
     await admin.query(`CREATE DATABASE ${name} OWNER ${owner}`);
@@ -208,7 +222,7 @@ test("RLS-8 start-up refuses a loose policy, a runtime role that is a member of 
     await db?.close().catch(() => {});
     await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`).catch(() => {});
     for (const r of [rt, owner]) { await admin.query(`DROP OWNED BY ${r}`).catch(() => {}); await admin.query(`DROP ROLE IF EXISTS ${r}`).catch(() => {}); }
-    await admin.end();
+    await admin.end().catch(() => {});
   }
 });
 /** A statement as the login role itself (no runtime-role switch): what a migration would do. */
@@ -217,17 +231,18 @@ async function asOwnerQuery(db: DB, sql: string) { const { asOwner } = await imp
 test("RLS-9 signed tenant context (TEND_CONTEXT_KEY) with a restricted login: SQL running in the session cannot raise system or switch tenant; without the key installed it could (negative control)", { skip }, async () => {
   const saved = process.env.TEND_CONTEXT_KEY;
   process.env.TEND_CONTEXT_KEY = randomBytes(32).toString("base64url");
-  const w = await world(); // the owner pool installs the key as it enables isolation
+  const w = await world().catch((e) => { restoreKey(saved); throw e; }); // the owner pool installs the key as it enables isolation
   const admin = new pg.Client({ connectionString: URL_ });
-  await admin.connect();
   const login = `tend_sig_${randomBytes(4).toString("hex")}`;
   let rt: DB | undefined;
+  let owner: DB | undefined;
   try {
+    await admin.connect();
     const dbName = (await w.db.get<{ d: string }>("SELECT current_database() AS d"))!.d;
     await admin.query(`CREATE ROLE ${login} LOGIN PASSWORD '${ROLE_PW}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`);
     await admin.query(`GRANT CONNECT ON DATABASE ${dbName} TO ${login}`);
     const ownerUrl = new URL(URL_); ownerUrl.pathname = `/${dbName}`;
-    const owner = await postgres(ownerUrl.toString());
+    owner = await postgres(ownerUrl.toString());
     await owner.exec(runtimeGrantsSql(login));
     const u = new URL(URL_); u.pathname = `/${dbName}`; u.username = login;
     rt = await postgres(u.toString());
@@ -252,28 +267,28 @@ test("RLS-9 signed tenant context (TEND_CONTEXT_KEY) with a restricted login: SQ
     delete process.env.TEND_CONTEXT_KEY;
     await enableIsolation(rt, "unused_role_name");
     assert.equal(await count("SELECT set_config('tend.system', 'on', true)"), 2, "unsigned: raising the setting reads every tenant (the RLS-6 gap)");
-    await owner.close();
   } finally {
     if (saved === undefined) delete process.env.TEND_CONTEXT_KEY; else process.env.TEND_CONTEXT_KEY = saved;
-    await rt?.close().catch(() => {}); await w.close();
-    await admin.query(`DROP OWNED BY ${login}`).catch(() => {}); await admin.query(`DROP ROLE IF EXISTS ${login}`).catch(() => {}); await admin.end();
+    await owner?.close().catch(() => {}); await rt?.close().catch(() => {}); await w.close();
+    await admin.query(`DROP OWNED BY ${login}`).catch(() => {}); await admin.query(`DROP ROLE IF EXISTS ${login}`).catch(() => {}); await admin.end().catch(() => {});
   }
 });
 
 test("RLS-10 a signed context captured from one transaction cannot be replayed in any other transaction (bound to backend pid and transaction start)", { skip }, async () => {
   const saved = process.env.TEND_CONTEXT_KEY;
   process.env.TEND_CONTEXT_KEY = randomBytes(32).toString("base64url");
-  const w = await world();
+  const w = await world().catch((e) => { restoreKey(saved); throw e; });
   const admin = new pg.Client({ connectionString: URL_ });
-  await admin.connect();
   const login = `tend_rep_${randomBytes(4).toString("hex")}`;
   let rt: DB | undefined;
+  let owner: DB | undefined;
   try {
+    await admin.connect();
     const dbName = (await w.db.get<{ d: string }>("SELECT current_database() AS d"))!.d;
     await admin.query(`CREATE ROLE ${login} LOGIN PASSWORD '${ROLE_PW}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`);
     await admin.query(`GRANT CONNECT ON DATABASE ${dbName} TO ${login}`);
     const ownerUrl = new URL(URL_); ownerUrl.pathname = `/${dbName}`;
-    const owner = await postgres(ownerUrl.toString());
+    owner = await postgres(ownerUrl.toString());
     await owner.exec(runtimeGrantsSql(login));
     const u = new URL(URL_); u.pathname = `/${dbName}`; u.username = login;
     rt = await postgres(u.toString());
@@ -296,28 +311,28 @@ test("RLS-10 a signed context captured from one transaction cannot be replayed i
     assert.equal(await count(replay(altered)), 0, "rewriting the pid breaks the MAC");
     // and the server's own, properly bound context keeps working
     assert.equal(await count(""), 1);
-    await owner.close();
   } finally {
     if (saved === undefined) delete process.env.TEND_CONTEXT_KEY; else process.env.TEND_CONTEXT_KEY = saved;
-    await rt?.close().catch(() => {}); await w.close();
-    await admin.query(`DROP OWNED BY ${login}`).catch(() => {}); await admin.query(`DROP ROLE IF EXISTS ${login}`).catch(() => {}); await admin.end();
+    await owner?.close().catch(() => {}); await rt?.close().catch(() => {}); await w.close();
+    await admin.query(`DROP OWNED BY ${login}`).catch(() => {}); await admin.query(`DROP ROLE IF EXISTS ${login}`).catch(() => {}); await admin.end().catch(() => {});
   }
 });
 
 test("RLS-11 SQL injected into one request cannot leave a temp table (or a session search_path) on a pooled connection that shadows a real table in later requests", { skip }, async () => {
   const saved = process.env.TEND_CONTEXT_KEY;
   process.env.TEND_CONTEXT_KEY = randomBytes(32).toString("base64url");
-  const w = await world();
+  const w = await world().catch((e) => { restoreKey(saved); throw e; });
   const admin = new pg.Client({ connectionString: URL_ });
-  await admin.connect();
   const login = `tend_tmp_${randomBytes(4).toString("hex")}`;
   let rt: DB | undefined;
+  let owner: DB | undefined;
   try {
+    await admin.connect();
     const dbName = (await w.db.get<{ d: string }>("SELECT current_database() AS d"))!.d;
     await admin.query(`CREATE ROLE ${login} LOGIN PASSWORD '${ROLE_PW}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`);
     await admin.query(`GRANT CONNECT ON DATABASE ${dbName} TO ${login}`);
     const ownerUrl = new URL(URL_); ownerUrl.pathname = `/${dbName}`;
-    const owner = await postgres(ownerUrl.toString());
+    owner = await postgres(ownerUrl.toString());
     await owner.exec(runtimeGrantsSql(login));
     const u = new URL(URL_); u.pathname = `/${dbName}`; u.username = login;
     rt = await postgres(u.toString());
@@ -331,11 +346,10 @@ test("RLS-11 SQL injected into one request cannot leave a temp table (or a sessi
     const workspaces = new Set<string | undefined>();
     for (let i = 0; i < 12; i++) workspaces.add(await withRequestContext(() => asSystem(async () => { const a = await agentByKey(rt!, w.A.apiKey); return a && workspaceOf(a); })));
     assert.deepEqual([...workspaces], ["wa"], "agent A's key always resolves to its own workspace, never the forged one");
-    await owner.close();
   } finally {
     if (saved === undefined) delete process.env.TEND_CONTEXT_KEY; else process.env.TEND_CONTEXT_KEY = saved;
-    await rt?.close().catch(() => {}); await w.close();
-    await admin.query(`DROP OWNED BY ${login}`).catch(() => {}); await admin.query(`DROP ROLE IF EXISTS ${login}`).catch(() => {}); await admin.end();
+    await owner?.close().catch(() => {}); await rt?.close().catch(() => {}); await w.close();
+    await admin.query(`DROP OWNED BY ${login}`).catch(() => {}); await admin.query(`DROP ROLE IF EXISTS ${login}`).catch(() => {}); await admin.end().catch(() => {});
   }
 });
 
@@ -343,7 +357,6 @@ test("RLS-12 production start-up rules with distinct roles (Neon-style owner): o
   const { getDb } = await import("./db.ts");
   const g = globalThis as { __tendDb?: Promise<unknown> };
   const admin = new pg.Client({ connectionString: URL_ });
-  await admin.connect();
   const id = randomBytes(4).toString("hex");
   const name = `tend_prod_${id}`, owner = `tend_own_${id}`, login = `tend_app_${id}`, bypass = `tend_byp_${id}`, rt = `tend_nl_${id}`;
   const urlFor = (user: string) => { const u = new URL(URL_); u.pathname = `/${name}`; u.username = user; return u.toString(); };
@@ -352,6 +365,7 @@ test("RLS-12 production start-up rules with distinct roles (Neon-style owner): o
   const start = async () => { g.__tendDb = undefined; try { return { db: (await getDb()) as DB }; } catch (e) { return { error: (e as Error).message }; } };
   const started: DB[] = [];
   try {
+    await admin.connect();
     await admin.query(`CREATE ROLE ${owner} LOGIN PASSWORD '${ROLE_PW}' NOSUPERUSER CREATEDB CREATEROLE NOBYPASSRLS`); // like neondb_owner
     await admin.query(`CREATE DATABASE ${name} OWNER ${owner}`);
     await admin.query(`CREATE ROLE ${login} LOGIN PASSWORD '${ROLE_PW}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`);
@@ -410,24 +424,25 @@ test("RLS-12 production start-up rules with distinct roles (Neon-style owner): o
     for (const k of keys) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
     await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`).catch(() => {});
     for (const r of [login, bypass, rt, owner]) await admin.query(`DROP ROLE IF EXISTS ${r}`).catch(() => {});
-    await admin.end();
+    await admin.end().catch(() => {});
   }
 });
 
 test("RLS-13 session state left by injected SQL dies with its transaction (advisory locks, read-only default, lock timeout); the self-test refuses runtime roles that can rewrite the logs", { skip }, async () => {
   const saved = process.env.TEND_CONTEXT_KEY;
   process.env.TEND_CONTEXT_KEY = randomBytes(32).toString("base64url");
-  const w = await world();
+  const w = await world().catch((e) => { restoreKey(saved); throw e; });
   const admin = new pg.Client({ connectionString: URL_ });
-  await admin.connect();
   const login = `tend_lk_${randomBytes(4).toString("hex")}`;
   let rt: DB | undefined;
+  let owner: DB | undefined;
   try {
+    await admin.connect();
     const dbName = (await w.db.get<{ d: string }>("SELECT current_database() AS d"))!.d;
     await admin.query(`CREATE ROLE ${login} LOGIN PASSWORD '${ROLE_PW}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`);
     await admin.query(`GRANT CONNECT ON DATABASE ${dbName} TO ${login}`);
     const ownerUrl = new URL(URL_); ownerUrl.pathname = `/${dbName}`;
-    const owner = await postgres(ownerUrl.toString());
+    owner = await postgres(ownerUrl.toString());
     await owner.exec(runtimeGrantsSql(login));
     const u = new URL(URL_); u.pathname = `/${dbName}`; u.username = login;
     rt = await postgres(u.toString());
@@ -456,11 +471,10 @@ test("RLS-13 session state left by injected SQL dies with its transaction (advis
     await assert.rejects(enableIsolation(rt, "unused_role_name"), /read or write files as the database server/);
     await admin.query(`REVOKE pg_read_server_files FROM ${login}`);
     await enableIsolation(rt, "unused_role_name");
-    await owner.close();
   } finally {
     if (saved === undefined) delete process.env.TEND_CONTEXT_KEY; else process.env.TEND_CONTEXT_KEY = saved;
-    await rt?.close().catch(() => {}); await w.close();
-    await admin.query(`DROP OWNED BY ${login}`).catch(() => {}); await admin.query(`DROP ROLE IF EXISTS ${login}`).catch(() => {}); await admin.end();
+    await owner?.close().catch(() => {}); await rt?.close().catch(() => {}); await w.close();
+    await admin.query(`DROP OWNED BY ${login}`).catch(() => {}); await admin.query(`DROP ROLE IF EXISTS ${login}`).catch(() => {}); await admin.end().catch(() => {});
   }
 });
 
@@ -468,7 +482,6 @@ test("RLS-15 the production incident: a release started with only the owner logi
   const { getDb } = await import("./db.ts");
   const g = globalThis as { __tendDb?: Promise<unknown> };
   const admin = new pg.Client({ connectionString: URL_ });
-  await admin.connect();
   const id = randomBytes(4).toString("hex");
   const name = `tend_inc_${id}`, owner = `tend_inco_${id}`, login = `tend_inca_${id}`;
   const urlFor = (user: string) => { const u = new URL(URL_); u.pathname = `/${name}`; u.username = user; return u.toString(); };
@@ -478,6 +491,7 @@ test("RLS-15 the production incident: a release started with only the owner logi
   const started: DB[] = [];
   let ownerDb: DB | undefined;
   try {
+    await admin.connect();
     await admin.query(`CREATE ROLE ${owner} LOGIN PASSWORD '${ROLE_PW}' NOSUPERUSER CREATEDB CREATEROLE NOBYPASSRLS`); // like neondb_owner
     await admin.query(`CREATE DATABASE ${name} OWNER ${owner}`);
     await admin.query(`CREATE ROLE ${login} LOGIN PASSWORD '${ROLE_PW}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`);
@@ -505,7 +519,7 @@ test("RLS-15 the production incident: a release started with only the owner logi
     const emptyUrl = new URL(urlFor(owner)); emptyUrl.pathname = `/${name}_e`;
     process.env.DATABASE_URL = emptyUrl.toString();
     assert.match((await start()).error ?? "", /Nothing was changed/);
-    const e = await postgres(emptyUrl.toString());
+    const e = await postgres(emptyUrl.toString()); started.push(e);
     assert.equal((await e.get<{ r: string | null }>("SELECT to_regclass('public.schema_migrations')::text AS r"))!.r, null, "the empty database stays empty");
     await e.close();
     // The explicit, logged exception still starts (and migrates): existing single-URL deployments keep working when they opt in.
@@ -516,12 +530,12 @@ test("RLS-15 the production incident: a release started with only the owner logi
     delete process.env.TEND_DB_ALLOW_OWNER_LOGIN;
     // The start-up self-test still refuses the owner login on its own (defence in depth, and the only guard for a caller that skips the
     // pre-check and calls enableIsolation directly): mutation M-18 removes it and must be caught here.
-    const direct = await postgres(urlFor(owner));
+    const direct = await postgres(urlFor(owner)); started.push(direct);
     await assert.rejects(enableIsolation(direct), /owns the tables or can become a privileged role/);
     await direct.close();
     // A restricted login is not flagged by the pre-check (it neither owns nor can create the tables).
     await ownerDb.exec(runtimeGrantsSql(login));
-    const restricted = await postgres(urlFor(login));
+    const restricted = await postgres(urlFor(login)); started.push(restricted);
     assert.deepEqual(await loginCanEscalate(restricted), { name: login, escalates: false });
     assert.equal((await loginCanEscalate(ownerDb)).escalates, true);
     await restricted.close();
@@ -532,6 +546,6 @@ test("RLS-15 the production incident: a release started with only the owner logi
     g.__tendDb = undefined;
     for (const d of [name, `${name}_e`]) await admin.query(`DROP DATABASE IF EXISTS ${d} WITH (FORCE)`).catch(() => {});
     for (const r of [`tend_incr_${id}`, login, owner]) { await admin.query(`DROP OWNED BY ${r}`).catch(() => {}); await admin.query(`DROP ROLE IF EXISTS ${r}`).catch(() => {}); }
-    await admin.end();
+    await admin.end().catch(() => {});
   }
 });

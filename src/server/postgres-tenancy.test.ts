@@ -32,11 +32,20 @@ async function tempDb() {
   const admin = new pg.Client({ connectionString: URL_ });
   await admin.connect();
   const name = `tend_tenancy_${randomBytes(6).toString("hex")}`;
-  await admin.query(`CREATE DATABASE ${name}`);
   const u = new URL(URL_);
   u.pathname = `/${name}`;
-  const db = await postgres(u.toString());
-  await migrate(db);
+  let db: DB | undefined;
+  try {
+    await admin.query(`CREATE DATABASE ${name}`);
+    db = await postgres(u.toString());
+    await migrate(db);
+  } catch (e) {
+    // A failed setup must not leave a pool, the admin connection or a database behind: open handles keep CI alive.
+    await db?.close().catch(() => {});
+    await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`).catch(() => {});
+    await admin.end().catch(() => {});
+    throw e;
+  }
   return { db, close: async () => { await db.close(); await admin.query(`DROP DATABASE ${name} WITH (FORCE)`); await admin.end(); } };
 }
 

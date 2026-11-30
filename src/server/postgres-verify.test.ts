@@ -26,11 +26,21 @@ async function tempDb() {
   const admin = new pg.Client({ connectionString: URL_ });
   await admin.connect();
   const name = `tend_verify_${randomBytes(6).toString("hex")}`;
-  await admin.query(`CREATE DATABASE ${name}`);
   const u = new URL(URL_); u.pathname = `/${name}`;
-  const db = await postgres(u.toString());
-  await migrate(db);
-  await Promise.all(Array.from({ length: 6 }, () => db.get("SELECT pg_sleep(0.1)"))); // open the pool first: a cold pool quietly serialises "parallel" work
+  let db: DB | undefined;
+  try {
+    await admin.query(`CREATE DATABASE ${name}`);
+    db = await postgres(u.toString());
+    await migrate(db);
+    const open = db;
+    await Promise.all(Array.from({ length: 6 }, () => open.get("SELECT pg_sleep(0.1)"))); // open the pool first: a cold pool quietly serialises "parallel" work
+  } catch (e) {
+    // A failed setup must not leave a pool, the admin connection or a database behind: open handles keep CI alive.
+    await db?.close().catch(() => {});
+    await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`).catch(() => {});
+    await admin.end().catch(() => {});
+    throw e;
+  }
   return { db, close: async () => { await db.close(); await admin.query(`DROP DATABASE ${name} WITH (FORCE)`); await admin.end(); } };
 }
 const code = async (p: Promise<unknown>) => { try { await p; return "OK"; } catch (e) { return e instanceof HttpError ? e.code : `ERR:${(e as Error).message.slice(0, 60)}`; } };
@@ -110,9 +120,9 @@ test("PV-5 least-privilege application role on real PostgreSQL: the flows work, 
   const t = await tempDb();
   const role = `tend_app_${randomBytes(4).toString("hex")}`;
   const admin = new pg.Client({ connectionString: URL_ });
-  await admin.connect();
   let appDb: DB | undefined;
   try {
+    await admin.connect();
     // the schema owner's side: create the role (no special attributes) and grant it exactly runtimeGrantsSql
     const owner = (await t.db.get<{ db: string }>("SELECT current_database() AS db"))!.db;
     await admin.query(`CREATE ROLE ${role} LOGIN PASSWORD '${ROLE_PW}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`);
@@ -148,7 +158,7 @@ test("PV-5 least-privilege application role on real PostgreSQL: the flows work, 
     await appDb?.close().catch(() => {});
     await t.close().catch(() => {});
     await admin.query(`DROP ROLE IF EXISTS ${role}`).catch(() => {});
-    await admin.end();
+    await admin.end().catch(() => {});
   }
 });
 
@@ -156,16 +166,16 @@ test("PV-6 start-up with separate migration and runtime roles on real PostgreSQL
   const { runtimeGrantsSql, getDb, MIGRATIONS } = await import("./db.ts");
   const g = globalThis as { __tendDb?: Promise<unknown> };
   const base = new pg.Client({ connectionString: URL_ });
-  await base.connect();
   const name = `tend_split_${randomBytes(5).toString("hex")}`, role = `tend_run_${randomBytes(4).toString("hex")}`;
-  await base.query(`CREATE DATABASE ${name}`);
-  await base.query(`CREATE ROLE ${role} LOGIN PASSWORD '${ROLE_PW}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`);
-  await base.query(`GRANT CONNECT ON DATABASE ${name} TO ${role}`);
   const urlFor = (user?: string) => { const u = new URL(URL_); u.pathname = `/${name}`; if (user) u.username = user; return u.toString(); };
   const saved = { a: process.env.DATABASE_URL, m: process.env.DATABASE_MIGRATE_URL, p: process.env.POSTGRES_URL, v: process.env.VERCEL };
   const start = async () => { g.__tendDb = undefined; try { const db = await getDb(); return { db }; } catch (e) { return { error: (e as Error).message }; } };
   let owner: DB | undefined;
   try {
+    await base.connect();
+    await base.query(`CREATE DATABASE ${name}`);
+    await base.query(`CREATE ROLE ${role} LOGIN PASSWORD '${ROLE_PW}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`);
+    await base.query(`GRANT CONNECT ON DATABASE ${name} TO ${role}`);
     delete process.env.POSTGRES_URL; delete process.env.VERCEL;
     // 1. runtime login only, nothing migrated or granted: it cannot vouch for the schema → no start
     process.env.DATABASE_URL = urlFor(role); delete process.env.DATABASE_MIGRATE_URL;
@@ -194,7 +204,7 @@ test("PV-6 start-up with separate migration and runtime roles on real PostgreSQL
     await owner?.close().catch(() => {});
     await base.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`).catch(() => {});
     await base.query(`DROP ROLE IF EXISTS ${role}`).catch(() => {});
-    await base.end();
+    await base.end().catch(() => {});
   }
 });
 
@@ -203,9 +213,9 @@ test("PV-7 the application role cannot erase the audit log through a cascade fro
   const t = await tempDb();
   const role = `tend_casc_${randomBytes(4).toString("hex")}`;
   const admin = new pg.Client({ connectionString: URL_ });
-  await admin.connect();
   let appDb: DB | undefined;
   try {
+    await admin.connect();
     const owner = (await t.db.get<{ db: string }>("SELECT current_database() AS db"))!.db;
     await admin.query(`CREATE ROLE ${role} LOGIN PASSWORD '${ROLE_PW}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`);
     await admin.query(`GRANT CONNECT ON DATABASE ${owner} TO ${role}`);
@@ -231,6 +241,6 @@ test("PV-7 the application role cannot erase the audit log through a cascade fro
     await appDb?.close().catch(() => {});
     await t.close().catch(() => {});
     await admin.query(`DROP ROLE IF EXISTS ${role}`).catch(() => {});
-    await admin.end();
+    await admin.end().catch(() => {});
   }
 });
