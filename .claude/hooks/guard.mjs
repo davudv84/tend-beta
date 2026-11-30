@@ -107,8 +107,8 @@ const TOKEN = String.raw`(?:^|[\s"'/<=({,])`;
 // What may follow a dump command: end, a pipe or separator, a redirection, a comment.
 const END = String.raw`(?=$|[|;&)}\n\x60<>#]|\d+[<>])`;
 // A variable whose name says secret (PWD and OLDPWD exactly are not).
-// Whole name segments (split on _), so AUTHOR, MONKEY and KEYBOARD are not secrets but KEY_ID is. PGPASSWORD, APIKEY and APITOKEN are one-word names that are secrets.
-const SECRET_VAR = String.raw`(?!(?:OLDPWD|PWD)(?!\w))(?:(?:\w*_)?(?:TOKEN|SECRET|KEY|PASS|PASSWORD|PWD|CRED|CREDENTIALS|AUTH)(?:_\w*)?|PGPASSWORD|APIKEY|APITOKEN|\w*DATABASE_URL(?:_\w*)?)(?!\w)`;
+// Secret = any _-segment is a secret word (KEY_ID, X_AUTH_Y), or the whole name ends in one (ACCESSKEY, DBPASS, PGPASSWORD). So AUTHOR, KEYBOARD, TOKENIZER are fine; MONKEY is an accepted false positive.
+const SECRET_VAR = String.raw`(?!(?:OLDPWD|PWD)(?!\w))(?:(?:\w*_)?(?:TOKEN|SECRET|KEY|PASS|PASSWORD|PWD|CRED|CREDENTIALS|AUTH)(?:_\w*)?|\w*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PWD|CRED|CREDENTIALS?|AUTH)(?:S|FILE)?|\w*DATABASE_URL(?:_\w*)?)(?!\w)`;
 const SECRET_USE = String.raw`\$\{?${SECRET_VAR}`;
 // Commands that print or send their arguments: a secret variable must not reach them (echo/printf are in the rule below).
 const SINK = "cat|tac|tee|curl|wget|nc|ncat|netcat|socat|telnet|base64|xxd|hexdump|head|tail|less|strings|openssl";

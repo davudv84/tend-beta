@@ -526,7 +526,8 @@ test("GUARD-57 Grep and Glob: .gnupg and .kube are credential directories; an ab
 
 test("GUARD-58 secret variables are whole name segments", () => {
   all(["echo $KEY_ID", "echo ${GITHUB_TOKEN}", "printf %s $AUTH", "echo $my_password", "echo $X_CREDENTIALS_FILE", "echo $PGPASSWORD", "echo $MY_DATABASE_URL", "printenv API_KEY"], "deny");
-  all(["echo $AUTHOR", "echo $MONKEY", "echo $KEYBOARD", "echo $TOKENIZER", "echo $PASSENGER", "echo $SECRETARY", "cat $KEYBOARD", "echo $GIT_AUTHOR_NAME", "echo $PWD"], "allow");
+  all(["echo $ACCESSKEY", "echo $PRIVATEKEY", "echo $APIKEY", "echo $APITOKEN", "echo $DBPASS", "echo $MONKEY", "echo $DB_PASSWD", "cat $MYSECRET", "echo $XAUTH", "echo $OAUTH", "echo $KEYS", "echo $KEYFILE", "echo $MYCRED"], "deny"); // names that end in a secret word; MONKEY is an accepted false positive
+  all(["echo $AUTHOR","echo $KEYBOARD", "echo $TOKENIZER", "echo $PASSENGER", "echo $SECRETARY", "cat $KEYBOARD", "echo $GIT_AUTHOR_NAME", "echo $PWD"], "allow");
 });
 
 test("GUARD-59 the .[ glob needs a secret-looking stem", () => {
