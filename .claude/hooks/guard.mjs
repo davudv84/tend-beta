@@ -20,6 +20,9 @@ const SECRET_FILE = /(^|\/)(\.env(?!\.(example|sample|template)$)(\.[\w.-]+)?|\.
 
 const deny = (why) => ({ decision: "deny", why });
 const ask = (why) => ({ decision: "ask", why });
+// The Bash regexes are up to quadratic in the command length: a 90 KB command took > 10 s, and Claude Code lets the call through when a hook
+// times out. Longer input is not checked at all: the owner sees it, unattended sessions never run it. Same for paths, globs and names.
+const MAX_COMMAND = 12_000, MAX_PATH = 4096, MAX_NAME = 512;
 const NEEDS_OWNER = "needs the owner; run in default permission mode so the owner is asked: ";
 
 /** Attended = the owner sees every "ask". Anything else, also a missing or unknown mode, is unattended (fail closed). */
@@ -112,6 +115,10 @@ const SECRET_VAR = String.raw`(?!(?:OLDPWD|PWD)(?!\w))(?:(?:\w*_)?(?:TOKEN|SECRE
 const SECRET_USE = String.raw`\$\{?${SECRET_VAR}`;
 // Commands that print or send their arguments: a secret variable must not reach them (echo/printf are in the rule below).
 const SINK = "cat|tac|tee|curl|wget|nc|ncat|netcat|socat|telnet|base64|xxd|hexdump|head|tail|less|strings|openssl";
+// $@ $* $1 ${...} $(...) `...`, bounded so no input makes them slow.
+const EXPANSION = /\$[@*\d]|\$\{[^{}]{0,200}\}|\$\([^()]{0,200}\)|`[^`]{0,200}`/g;
+const stripExpansions = (s) => { for (let i = 0; i < 5; i++) { const t = s.replace(EXPANSION, ""); if (t === s) break; s = t; } return s; };
+const SPLIT_WORD = /[\w.](?:\$[@*\d]|\$\{[^{}]{0,200}\}|\$\([^()]{0,200}\)|`[^`]{0,200}`)[\w.]/;
 const VC_RE = new RegExp(VC_WORD);
 // Harmless only when it is the whole segment: vercel --version, -v, help, whoami.
 const vcSafe = (cmd) => { const segs = cmd.split(/&&|\|\||[;|&\n]/).filter((s) => VC_RE.test(s)); return segs.length > 0 && segs.every((s) => /^\s*(?:vercel|vc)\s+(?:--version|-v|help|whoami)\s*$/.test(s)); };
@@ -133,18 +140,18 @@ function pgLocal(cmd) {
   const m = /^\s*(?:runuser -u postgres -- )?(?:\/usr\/lib\/postgresql\/\d+\/bin\/)?pg_ctl((?:\s[^|]*)?)(?:\|\s*tail(?:\s+-\d+)?)?\s*$/.exec(cmd);
   if (!m || /[;&|`$<>\\(){}\n]|:\/\//.test(m[1])) return false;
   const t = m[1].match(/'[^']*'|"[^"]*"|\S+/g) ?? [], unq = (s) => s.replace(/^(['"])(.*)\1$/, "$2");
-  let actions = 0;
+  let actions = 0, dataDir = false; // a bare pg_ctl falls back to $PGDATA: -D under the test dir is required
   for (let i = 0; i < t.length; i++) {
     const a = unq(t[i]);
     if (["start", "stop", "status", "restart"].includes(a)) actions++;
-    else if (a === "-D") { if (!TESTSUB(unq(t[++i] ?? ""))) return false; }
+    else if (a === "-D") { if (!TESTSUB(unq(t[++i] ?? ""))) return false; dataDir = true; }
     else if (a === "-l") { if (!TESTSUB(unq(t[++i] ?? ""))) return false; }
     else if (a === "-o") { if (!pgOptions(unq(t[++i] ?? ""))) return false; }
     else if (a === "-m") { if (!["smart", "fast", "immediate"].includes(unq(t[++i] ?? ""))) return false; }
     else if (a === "-t") { if (!/^\d+$/.test(unq(t[++i] ?? ""))) return false; }
     else if (!["-w", "-W", "-s"].includes(a)) return false;
   }
-  return actions === 1;
+  return actions === 1 && dataDir;
 }
 const BASH_DENY = [
   [git(/push\b[^|;&]*\s(\+?(refs\/heads\/)?(main|master)\b|\S*:(refs\/heads\/)?(main|master)\b)/), "pushing to main is never done by an agent: open a pull request"],
@@ -169,6 +176,7 @@ const BASH_ASK = [
   [DB_RE, "database command: confirm it targets a local test server, never production", true],
   [/\bgh\s+(pr\s+merge|api\b[^|;&]*((-X|--method)[\s=]*(PUT|POST|PATCH|DELETE)|\s(-f|-F|--field|--raw-field|--input)\b))|\bgh\s+(release|secret|variable|workflow\s+run|repo\s+(delete|edit))/i, "GitHub write: merges, settings and releases need the owner", true],
   [VC_RE, "Vercel CLI: deployments need the owner", true],
+  [SPLIT_WORD, "an expansion inside a word can hide a command (v$@ercel): write the word out", true],
   [git(/\S+[^|;&]*\s--no-verify\b/), "skipping hooks is not allowed", true],
   [git(/commit\b[^|;&]*\s-[a-z]*n[a-z]*(?=[\s|;&)}<>#\x60]|$)/), "skipping hooks is not allowed", true, true], // -n: tested on `flagsOnly`
   [/\bgit\b[^|;&]*\s(-c\s*|--config-env[=\s])(core\.(hooksPath|fsmonitor|sshCommand)|alias\.[^\s=]*=!)|\bgit\b[^|;&]*\s--config-env[=\s]alias\.|\bGIT_CONFIG_(PARAMETERS|COUNT|KEY_\w*|VALUE_\w*)=/i, "git config on the command line can run arbitrary commands", true],
@@ -194,6 +202,10 @@ const SECRET_GLOB = /(^|\/)(\.env(?!\.(example|sample|template)$)|\.(?:[*?\[{]|e
 export function decide(input) {
   if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.tool_name !== "string" || !input.tool_name) return deny("guard could not read this call");
   const tool = input?.tool_name ?? "", ti = input?.tool_input ?? {}, cwd = input?.cwd ?? process.cwd();
+  // Before any regex runs: a string too long to check in time is never let through (see MAX_COMMAND).
+  const limits = [[tool, MAX_NAME, "tool name"], [cwd, MAX_PATH, "cwd"], [ti.command, MAX_COMMAND, "command"], [ti.file_path, MAX_PATH, "path"], [ti.notebook_path, MAX_PATH, "path"], [ti.path, MAX_PATH, "path"], [ti.glob, MAX_PATH, "glob"], [ti.pattern, MAX_PATH, "pattern"]];
+  const long = limits.find(([s, max]) => (typeof s === "string" || s?.length !== undefined) && String(s).length > max && !(tool === "Grep" && s === ti.pattern));
+  if (long) return attended(input) ? ask(`${long[2]} too long to check`) : deny(NEEDS_OWNER + `${long[2]} too long to check`);
   if (["Edit", "Write", "MultiEdit", "NotebookEdit", "Read"].includes(tool)) {
     const file = ti.file_path ?? ti.notebook_path ?? "";
     if (!file) return ask("no file path in the tool call");
@@ -216,10 +228,11 @@ export function decide(input) {
     const cmd = String(ti.command ?? ""), norm = cmd.replace(/\$(?=["'])|["'\\]/g, ""); // quotes and backslashes must not hide a word: git push origin "main"
     // For the commit -n check only: the text of -m/--message/-F is blanked unless it holds a command substitution; the rest is checked with quotes stripped.
     const flagsOnly = cmd.replace(/(\s(?:-[a-zA-Z]*[mF]|--message|--file)(?:=|\s*))("[^"]*"|'[^']*'|\S+)/g, (m, flag, arg) => (/\$\(|`/.test(arg) ? m : `${flag}""`)).replace(/["'\\]/g, "");
-    const hit = (re) => re.test(cmd) || re.test(norm);
+    const bare = stripExpansions(norm); // an empty expansion splits a word (v$@ercel): the rules also see the command without expansions
+    const hit = (re) => re.test(cmd) || re.test(norm) || re.test(bare);
     for (const [re, why] of BASH_DENY) if (hit(re)) return deny(why);
     let first;
-    for (const [re, why, crit, unq] of BASH_ASK) if ((re === VC_RE && vcSafe(cmd) && vcSafe(norm)) || (re === DB_RE && pgLocal(cmd))) continue; else if (unq ? re.test(flagsOnly) : hit(re)) {
+    for (const [re, why, crit, unq] of BASH_ASK) if ((re === VC_RE && vcSafe(cmd) && vcSafe(norm) && vcSafe(bare)) || (re === DB_RE && pgLocal(cmd))) continue; else if (unq ? re.test(flagsOnly) : hit(re)) {
       if (!attended(input) && (typeof crit === "function" ? crit(cmd) : crit)) return deny(NEEDS_OWNER + why);
       first ??= ask(why);
     }
