@@ -247,9 +247,10 @@ test("GUARD-20 unattended sessions write only in the project and scratch space, 
 
 test("GUARD-21 .git, hooks, MCP and package-manager configuration are the owner's in the live checkout", () => {
   withProject((live, at) => {
-    for (const f of [".git/hooks/pre-commit", ".git/config", ".git/worktrees/w/hooks/x", ".mcp.json", ".husky/pre-commit", ".npmrc", ".claude/commands/x.md", ".claude/skills/x/SKILL.md"]) both(at, f);
+    for (const f of [".git/hooks/pre-commit", ".git/config", ".git/worktrees/w/hooks/x", ".mcp.json", ".husky/pre-commit", ".claude/commands/x.md", ".claude/skills/x/SKILL.md"]) both(at, f);
+    both(at, ".npmrc", "deny", "deny"); // also a credential file
   });
-  for (const c of ["git config core.hooksPath x", "git config core.fsmonitor 'x'", "echo x > .git/hooks/pre-commit", "cp x .git/config", "echo x > .mcp.json", "cp x .husky/pre-commit", "echo x > .npmrc"]) {
+  for (const c of ["git config core.hooksPath x", "git config core.fsmonitor 'x'", "echo x > .git/hooks/pre-commit", "cp x .git/config", "echo x > .mcp.json", "cp x .husky/pre-commit"]) {
     assert.equal(bash(c, "default"), "ask", c);
     assert.equal(bash(c, "auto"), "deny", c);
   }
@@ -351,4 +352,75 @@ test("GUARD-33 only a registered worktree is its own root; a fake gitdir is not"
 
 test("GUARD-34 a write to the OS temp directory is routine", () => {
   withProject((live, at) => both(at, path.join(os.tmpdir(), "scratch-x.txt"), "allow", "allow"));
+});
+
+test("GUARD-35 symlinks are followed per component: dangling links, link/../x, and loops", () => {
+  withProject((live, at) => {
+    const sp = mkdtempSync(path.join(os.tmpdir(), "guard-sp-"));
+    try {
+      mkdirSync(path.join(live, "sub")); mkdirSync(path.join(live, ".git/hooks"), { recursive: true });
+      for (const [name, target] of [["s1.json", path.join(live, ".claude/settings.local.json")], ["s2.json", "/root/.claude/settings.json"], ["s3.json", "/etc/claude-code/managed-settings.json"]]) {
+        symlinkSync(target, path.join(sp, name)); // dangling: the target does not exist
+        both(at, path.join(sp, name));
+      }
+      symlinkSync(path.join(live, "sub"), path.join(sp, "esc"));
+      both(at, `${sp}/esc/../.git/hooks/pre-commit`); // the kernel goes to <project>/.git, a lexical ../ would stay in sp
+      symlinkSync(path.join(sp, "b"), path.join(sp, "a")); symlinkSync(path.join(sp, "a"), path.join(sp, "b"));
+      both(at, `${sp}/a/x`, "ask", "deny");
+      writeFileSync(path.join(sp, "plain.txt"), "x");
+      both(at, path.join(sp, "plain.txt"), "allow", "allow");
+    } finally { rmSync(sp, { recursive: true, force: true }); }
+  });
+});
+
+test("GUARD-36 mkdir and ln trip the configuration tripwire", () => {
+  askDeny(["mkdir .claude/hooks/x", "ln -s /tmp/x .claude/settings.json", "mkdir -p .git/hooks"]);
+});
+
+test("GUARD-37 credential files are secret for Read, Write, cat and Grep/Glob", () => {
+  const files = [".claude/.credentials.json", ".config/gh/hosts.yml", ".git-credentials", ".netrc", ".pgpass", ".npmrc", ".docker/config.json", ".aws/credentials", "x/.credentials.json"];
+  for (const f of files) {
+    for (const tool of ["Read", "Write"]) assert.equal(decide({ tool_name: tool, tool_input: { file_path: path.join("/root", f) }, cwd: root, permission_mode: "default" }).decision, "deny", `${tool} ${f}`);
+    all([`cat ~/${f}`, `cat "$HOME/${f}"`], "deny");
+    assert.equal(decide({ tool_name: "Glob", tool_input: { pattern: `**/${f}` }, permission_mode: "auto" }).decision, "deny", f);
+  }
+  all(["cat docs/config.json", "ls .config", "cat .claude/settings.json"], "allow");
+});
+
+test("GUARD-38 $'..' quoting, git --config-env and GIT_CONFIG_* variables, gh -ht", () => {
+  all(["git push origin $'main'", "git push $\"origin\" main", "cat $\".env\"", "gh auth status -ht"], "deny");
+  askDeny(["git --config-env=core.hooksPath=X status", "git --config-env core.fsmonitor=X status", "GIT_CONFIG_COUNT=1 git status", "GIT_CONFIG_PARAMETERS=x git status", "GIT_CONFIG_KEY_0=core.hooksPath git status", "git --config-env=alias.x=V x"]);
+});
+
+test("GUARD-39 shell globs that reach secrets", () => {
+  all(["cat .en?", "cat .[e]nv", "cat .{env,x}", "cat ~/.ssh/id_e*", "cat {.env,x}", "cat .en*"], "deny");
+  all(["ls .eslintrc.json", "cat .editorconfig", "cat .eslintignore"], "allow");
+  const glob = (pattern) => decide({ tool_name: "Glob", tool_input: { pattern }, permission_mode: "auto" }).decision;
+  for (const p of ["**/.?nv", "**/.en*", "**/{.env,x}", "**/.[e]nv", "~/.ssh/id_e*"]) assert.equal(glob(p), "deny", p);
+  for (const p of ["**/.eslintrc.json", "src/**/*.{ts,tsx}"]) assert.equal(glob(p), "allow", p);
+});
+
+test("GUARD-40 env dumps match in command position only", () => {
+  all(["env -0", "env -i", "typeset -x", "typeset -p", "a; env", "a | env"], "deny");
+  all(["git log | grep env", "env -u VERCEL npm run build", "echo env", "grep -r env src"], "allow");
+});
+
+test("GUARD-41 vercel is a command, not a word or a host name", () => {
+  all(["curl https://tend-beta.vercel.app/x", "echo vercel", "npm run beta:live -- t1=https://tend-beta.vercel.app", "grep -r vercel docs"], "allow");
+  askDeny(["vercel deploy", "echo 1; vercel deploy", "npx vercel deploy", "bunx vercel deploy", "pnpm dlx vercel deploy", "npm exec vercel deploy"]);
+  all(["npx vercel --prod", "bunx vercel --prod"], "deny");
+});
+
+test("GUARD-42 -n and --no-verify count only outside quotes", () => {
+  askDeny(["git commit -n -m x", "git commit -m x -n", "git commit -m 'a' --no-verify"]);
+  for (const c of ["git commit -m \"fix -n flag\"", "git commit -m 'use --no-verify never'", "git commit -m x"]) assert.equal(bash(c, "auto"), "allow", c);
+});
+
+test("GUARD-43 MCP: run is only a write as a prefix; more write verbs; post as a noun after a read verb", () => {
+  for (const t of ["run_workflow", "rerun_workflow", "trigger_build", "fetch_and_publish", "publish_get", "upload_file", "archive_project", "edit_post", "trash_file", "schedule_post", "save_template", "move_file", "rename_x", "share_x",
+    "fetch_and_post", "insert_row", "patch_x", "modify_x", "apply_x", "exec_x", "execute_x", "import_x", "approve_x", "invite_x", "submit_x", "restore_x", "upsert_x", "replace_x", "clear_x", "start_x", "stop_x"]) {
+    assert.equal(mcp(`mcp__x__${t}`, "default"), "ask", t);
+    assert.equal(mcp(`mcp__x__${t}`, "auto"), "deny", t);
+  }
+  for (const t of ["get_workflow_run_logs", "get_workflow_run_usage", "list_workflow_runs", "get_post", "read_post"]) assert.equal(mcp(`mcp__x__${t}`, "auto"), "allow", t);
 });

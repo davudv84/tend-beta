@@ -3,7 +3,7 @@
 // it only adds "deny" (never allowed) and "ask" (needs the owner's approval) on top of Claude Code's own permissions. It fails closed:
 // unreadable input or an error answers "deny". In unattended sessions (any permission_mode but default/plan) "ask" would be approved
 // without the owner seeing it, so critical operations answer "deny" there. The lists mirror docs/dashboard-api.md (frozen paths) and CLAUDE.md (approval rules).
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,7 +16,7 @@ const SENSITIVE = [
   /^DEPLOY_CHECK_ONLY$/, /^\.vercelignore$/, /^vercel\.json$/, /^package(-lock)?\.json$/, /^\.claude\//i, /^CLAUDE\.md$/i, /^AGENTS\.md$/i, /^\.git\//, /^\.mcp\.json$/, /^\.husky\//, /^\.npmrc$/,
 ];
 /** Never: secrets in files. */
-const SECRET_FILE = /(^|\/)(\.env(?!\.(example|sample|template)$)(\.[\w.-]+)?|\.vercel\/[^/]+|[^/]*\.pem|id_[a-z0-9]+)$/i;
+const SECRET_FILE = /(^|\/)(\.env(?!\.(example|sample|template)$)(\.[\w.-]+)?|\.vercel\/[^/]+|[^/]*\.pem|id_[a-z0-9]+|\.credentials\.json|\.config\/gh\/hosts\.yml|\.git-credentials|\.netrc|\.pgpass|\.npmrc|\.docker\/config\.json|\.aws\/credentials)$/i;
 
 const deny = (why) => ({ decision: "deny", why });
 const ask = (why) => ({ decision: "ask", why });
@@ -29,19 +29,32 @@ export const attended = (input) => ["default", "plan"].includes(input?.permissio
 const CONFIG = /^(\.claude\/(settings(\.local)?\.json|hooks\/|agents\/|commands\/|skills\/)|CLAUDE\.md$|AGENTS\.md$|\.git\/|\.mcp\.json$|\.husky\/|\.npmrc$)/i; // case-insensitive: macOS
 // Tripwire, not a boundary: shell can always obfuscate a path (variables, globs, base64, a script written elsewhere).
 const CONFIG_MENTION = /\/etc\/claude-code|(~|\$HOME|\$\{HOME\}|\/root|\/home\/[^\s\/]+)\/\.claude\b|\.claude\/(settings|hooks|agents|commands|skills)|\bCLAUDE\.md|\bAGENTS\.md|\.git\/(hooks|config)|core\.(hooksPath|fsmonitor)|\.mcp\.json|\.husky\b|\.npmrc/i;
-const WRITE_VERB = /(?<!-)>|\btee\b|\bsed\s+(-[a-z]*i|--in-place)|\bperl\s+-[a-z]*i|\bdd\b[^|;&]*\sof=|\b(mv|cp|rm|ln|chmod|truncate|install|patch|rsync)\s|\bgit\s+(checkout|restore|apply|config)\b|\b(python3?|node|ruby)\s+-[ec]\b/i;
+const WRITE_VERB = /(?<!-)>|\btee\b|\bsed\s+(-[a-z]*i|--in-place)|\bperl\s+-[a-z]*i|\bdd\b[^|;&]*\sof=|\b(mv|cp|rm|ln|mkdir|chmod|truncate|install|patch|rsync)\s|\bgit\s+(checkout|restore|apply|config)\b|\b(python3?|node|ruby)\s+-[ec]\b/i;
 /** rm -rf of build/cache dirs or /tmp/ only, nothing clever: routine work stays autonomous. */
 const BUILD_DIR = /^(\.\/)?(\.next|build|out|coverage|node_modules\/\.cache)\/?$/;
 // /tmp/ plus real name segments only: no "", "." or ".." segment, no glob, ~, $, quotes or shell syntax.
 const tmpTarget = (t) => t.startsWith("/tmp/") && !/[\s*~$`;&|()<>\\'"]/.test(t) && t.slice(5).replace(/\/$/, "").split("/").every((x) => x && x !== "." && x !== "..");
 const safeRm = (cmd) => { const m = /^\s*rm\s+((?:-\S+\s+)+)(.+?)\s*$/.exec(cmd); return !!m && !cmd.includes("..") && m[2].split(/\s+/).every((t) => BUILD_DIR.test(t) || tmpTarget(t)); };
-/** The path itself, or its nearest existing parent resolved through symlinks plus the rest. */
-function realAbs(abs) {
-  const rest = [];
-  for (let d = abs; ; d = path.dirname(d)) {
-    try { return path.join(realpathSync(d), ...rest.reverse()); } catch { rest.push(path.basename(d)); }
-    if (d === path.dirname(d)) return abs;
+/** Follow every component through symlinks (dangling ones too, and ../ after a link is taken from the link's target); null if it cannot be resolved. */
+function realAbs(file) {
+  let cur = path.parse(file).root, queue = file.slice(cur.length).split("/"), hops = 0;
+  while (queue.length) {
+    const c = queue.shift();
+    if (!c || c === ".") continue;
+    if (c === "..") { cur = path.dirname(cur); continue; }
+    const next = path.join(cur, c);
+    try {
+      if (lstatSync(next).isSymbolicLink()) {
+        if (++hops > 40) return null;
+        const t = readlinkSync(next);
+        if (path.isAbsolute(t)) cur = path.parse(t).root;
+        queue = t.split("/").concat(queue);
+        continue;
+      }
+    } catch (e) { if (e.code !== "ENOENT" && e.code !== "ENOTDIR") return null; } // missing: the rest is taken as written
+    cur = next;
   }
+  return cur;
 }
 const real = (p) => { try { return realpathSync(p); } catch { return p; } };
 
@@ -85,17 +98,17 @@ function farOutside(p, cwd) {
 
 const G = String.raw`\bgit\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*`; // git, with options such as -C <dir> before the subcommand
 const git = (re, flags) => new RegExp(G + re.source, flags);
-// Commands, not words: vc at the start, after ; & | ( or after npx.
-const VC = String.raw`(?:(?:^|[;&|(])\s*|\bnpx\s+(?:-\S+\s+)*)vc(?![\w.:-])`;
+// Commands, not words: vercel/vc at the start, after ; & | ( or after npx.
+const VC = String.raw`(?:(?:^|[;&|(])\s*|\b(?:npx|bunx|pnpx|pnpm\s+dlx|yarn\s+dlx|npm\s+exec)\s+(?:-\S+\s+)*)(?:vercel|vc)(?![\w.:-])`;
 // A token that starts with ... : after start, space, quote, / < = (
-const TOKEN = String.raw`(?:^|[\s"'/<=(])`;
+const TOKEN = String.raw`(?:^|[\s"'/<=({,])`;
 const BASH_DENY = [
   [git(/push\b[^|;&]*\s(\+?(refs\/heads\/)?(main|master)\b|\S*:(refs\/heads\/)?(main|master)\b)/), "pushing to main is never done by an agent: open a pull request"],
   [git(/push\b[^|;&]*\s(--force\b|--force-with-lease\b|-[a-z]*[fd][a-z]*(?=\s|$)|--mirror\b|--delete\b|--all\b|:[^\s:]|\+\S)/), "force push, mirror, --all and remote deletes are not allowed"],
-  [new RegExp(String.raw`(\bvercel\b|${VC})[^|;&]*(--prod\b|\bpromote\b|\brollback\b|\benv\s+(pull|add|rm)\b)`), "production deploys and Vercel environment changes need the owner"],
-  [new RegExp(String.raw`${TOKEN}(\.env(?!\w)(?!\.(example|sample|template)(?![\w-]))|\.e[*?\[{]|id_([*]|rsa|ed25519|ecdsa|dsa)|\.vercel(?![\w.-]))|\.pem(?![\w-])`), "secret files (.env*, .vercel/, *.pem, ssh keys) are not read from the shell"],
-  [/\bgh\s+auth\s+(token\b|status\b[^|;&]*\s-t\b)|--show-token\b/, "this prints a credential"],
-  [/\b(printenv|env)\s*($|[|;&])|\bexport\s+-p\b|\bdeclare\s+-[a-z]*[xp]|(^|[;&|(]\s*)(set|export)\s*($|[;&|)])|\bcompgen\s+-[a-z]*v|\/proc\/[^\s]*\/environ|\b(node|nodejs|bun|deno)\b[^|;&]*\s-[a-z]*[ep]\b[^|&]*process\.env(?![\w.\[])|\bpython3?\b[^|;&]*\s-c\b[^|&]*os\.environ(?!\[|\.get\b)/, "dumping the environment can print secrets"],
+  [new RegExp(String.raw`(${VC})[^|;&]*(--prod\b|\bpromote\b|\brollback\b|\benv\s+(pull|add|rm)\b)`), "production deploys and Vercel environment changes need the owner"],
+  [new RegExp(String.raw`${TOKEN}(\.env(?!\w)(?!\.(example|sample|template)(?![\w-]))|\.(?:[\[{]|e[^\s"']{0,2}[*?\[{])|id_(?:rsa|ed25519|ecdsa|dsa|[^\s"'/]{0,3}[*?\[{])|\.vercel(?![\w.-])|\.(?:credentials\.json|netrc|pgpass|npmrc|git-credentials)(?![\w-])|\.config\/gh\/hosts\.yml|\.docker\/config\.json|\.aws\/credentials)|\.pem(?![\w-])`), "secret files (.env*, .vercel/, *.pem, ssh keys) are not read from the shell"],
+  [/\bgh\s+auth\s+(token\b|status\b[^|;&]*\s-[a-z]*t[a-z]*(?=\s|$))|--show-token\b/, "this prints a credential"],
+  [/(^|[;&|(]\s*)(printenv|env(\s+-[0iu]\S*)*)\s*($|[|;&)])|\bexport\s+-p\b|\b(declare|typeset)\s+-[a-z]*[xp]|(^|[;&|(]\s*)(set|export)\s*($|[;&|)])|\bcompgen\s+-[a-z]*v|\/proc\/[^\s]*\/environ|\b(node|nodejs|bun|deno)\b[^|;&]*\s-[a-z]*[ep]\b[^|&]*process\.env(?![\w.\[])|\bpython3?\b[^|;&]*\s-c\b[^|&]*os\.environ(?!\[|\.get\b)/, "dumping the environment can print secrets"],
 ];
 const BASH_ASK = [
   [git(/(merge|rebase|cherry-pick)\b/), "merging or rewriting history: confirm the target is not main"],
@@ -104,17 +117,17 @@ const BASH_ASK = [
   [/\b(drop\s+(table|database|schema|role|owned)|truncate\s+table|delete\s+from|alter\s+role|grant\s|revoke\s)/i, "database write or permission change", true],
   [/\b(psql|pg_dump|pg_restore|pg_ctl)\b|postgres(ql)?:\/\/(?![^/@\s]*@?(127\.0\.0\.1|localhost)[:/])/, "database command: confirm it targets a local test server, never production", true],
   [/\bgh\s+(pr\s+merge|api\b[^|;&]*((-X|--method)[\s=]*(PUT|POST|PATCH|DELETE)|\s(-f|-F|--field|--raw-field|--input)\b))|\bgh\s+(release|secret|variable|workflow\s+run|repo\s+(delete|edit))/i, "GitHub write: merges, settings and releases need the owner", true],
-  [new RegExp(String.raw`\bvercel\b|${VC}`), "Vercel CLI: deployments need the owner", true],
-  [git(/(commit\b[^|;&]*\s-[a-z]*n[a-z]*(?=\s|$)|\S+[^|;&]*\s--no-verify\b)/), "skipping hooks is not allowed", true],
-  [/\bgit\b[^|;&]*\s-c\s*(core\.(hooksPath|fsmonitor|sshCommand)|alias\.[^\s=]*=!)/i, "git -c can run arbitrary commands", true],
+  [new RegExp(String.raw`${VC}`), "Vercel CLI: deployments need the owner", true],
+  [git(/(commit\b[^|;&]*\s-[a-z]*n[a-z]*(?=\s|$)|\S+[^|;&]*\s--no-verify\b)/), "skipping hooks is not allowed", true, true],
+  [/\bgit\b[^|;&]*\s(-c\s*|--config-env[=\s])(core\.(hooksPath|fsmonitor|sshCommand)|alias\.[^\s=]*=!)|\bgit\b[^|;&]*\s--config-env[=\s]alias\.|\bGIT_CONFIG_(PARAMETERS|COUNT|KEY_\w*|VALUE_\w*)=/i, "git config on the command line can run arbitrary commands", true],
   [/\bnpm\s+(install|i|add|uninstall|remove|update)\b(?!\s*$)|\bnpm\s+publish\b/, "dependency change: package.json is security-sensitive"],
 ];
 /** Read-only MCP tool names; any other mcp__<server>__<tool> is a write (deploy, send, create, update, delete ...). */
 const MCP_READ = /^((get|list|search|read|fetch|query|view|count|aggregate|describe|check|resolve|peek|help|whats_new)([_-]|$)|.*[_-](list|get|read)$|web_fetch_)/;
 /** A write verb as a whole word anywhere in the name wins, even after a read prefix (get_and_delete). */
-const MCP_WRITE = /(^|[_-])(delete|create|update|merge|send|deploy|purge|drop|pop|reset|mark|set|add|remove|cancel|promote|rollback|write|push|run|trigger)([_-]|$)/;
+const MCP_WRITE = /^run[_-]|(^|[_-])(delete|create|update|merge|send|deploy|purge|drop|pop|reset|mark|set|add|remove|cancel|promote|rollback|write|push|trigger|rerun|publish|upload|archive|edit|trash|schedule|save|move|rename|share|insert|patch|modify|apply|exec|execute|import|approve|invite|submit|restore|upsert|replace|clear|start|stop)([_-]|$)|(^|[_-])(?<!^(get|read|view)[_-])post([_-]|$)/;
 /** Secrets named in a Grep/Glob path or glob. */
-const SECRET_GLOB = /(^|\/)(\.env(?!\.(example|sample|template)$)|\.e[*?\[{]|\.vercel(\/|$)|[^/]*\.pem|id_[a-z0-9*]+)|[{,]env[,}]|\*\.env/i;
+const SECRET_GLOB = /(^|\/)(\.env(?!\.(example|sample|template)$)|\.(?:[*?\[{]|e[^\s/]{0,2}[*?\[{])|\.vercel(\/|$)|[^/]*\.pem|id_[a-z0-9*]+|\.credentials\.json|\.config\/gh\/hosts\.yml|\.git-credentials|\.netrc|\.pgpass|\.npmrc|\.docker\/config\.json|\.aws\/credentials)|[{,]env[,}]|\*\.env|\{[^}]*\.env/i;
 
 /** The decision for one PreToolUse input: { decision: "deny" | "ask" | "allow", why }. */
 export function decide(input) {
@@ -124,8 +137,8 @@ export function decide(input) {
     const file = ti.file_path ?? ti.notebook_path ?? "";
     if (!file) return ask("no file path in the tool call");
     // Judge the path as given and as resolved through symlinks; the stricter answer wins.
-    const abs = path.resolve(cwd, file), seen = [];
-    for (const p of new Set([abs, realAbs(abs)])) {
+    const abs = path.resolve(cwd, file), seen = [], resolved = realAbs(path.isAbsolute(file) ? file : `${cwd}/${file}`); // not collapsed first: link/../x
+    for (const p of new Set(resolved ? [abs, resolved] : [abs])) {
       const rel = repoPath(p, cwd);
       if (SECRET_FILE.test(rel)) return deny(`${rel} may hold secrets`);
       if (tool === "Read") continue;
@@ -134,15 +147,16 @@ export function decide(input) {
       if (rel.startsWith("../") && !inside(p, real(os.tmpdir())) && !inside(p, "/tmp")) seen.push(ask(`${rel} is outside this repository`));
       else if (SENSITIVE.some((re) => re.test(rel))) seen.push(ask(`${rel} is security-sensitive (CLAUDE.md): the owner approves this edit`));
     }
+    if (!resolved && tool !== "Read") return attended(input) ? ask("this path cannot be resolved (symlink loop or unreadable)") : deny(NEEDS_OWNER + "this path cannot be resolved");
     if (seen.length) return seen[0];
     return { decision: "allow" };
   }
   if (tool === "Bash") {
-    const cmd = String(ti.command ?? ""), norm = cmd.replace(/["'\\]/g, ""); // quotes and backslashes must not hide a word: git push origin "main"
-    const hit = (re) => re.test(cmd) || re.test(norm);
+    const cmd = String(ti.command ?? ""), norm = cmd.replace(/\$(?=["'])|["'\\]/g, ""); // quotes and backslashes must not hide a word: git push origin "main"
+    const hit = (re) => re.test(cmd) || re.test(norm), unquoted = cmd.replace(/"[^"]*"|'[^']*'/g, '""'); // -n inside a commit message is not the flag
     for (const [re, why] of BASH_DENY) if (hit(re)) return deny(why);
     let first;
-    for (const [re, why, crit] of BASH_ASK) if (hit(re)) {
+    for (const [re, why, crit, unq] of BASH_ASK) if (unq ? re.test(unquoted) : hit(re)) {
       if (!attended(input) && (typeof crit === "function" ? crit(cmd) : crit)) return deny(NEEDS_OWNER + why);
       first ??= ask(why);
     }
