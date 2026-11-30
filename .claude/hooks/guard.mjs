@@ -1,82 +1,205 @@
 #!/usr/bin/env node
 // PreToolUse guard for every Claude Code session and agent in this repository (.claude/settings.json). It cannot make TEND less safe:
 // it only adds "deny" (never allowed) and "ask" (needs the owner's approval) on top of Claude Code's own permissions. It fails closed:
-// unreadable input or an error answers "ask". The lists mirror docs/dashboard-api.md (frozen paths) and CLAUDE.md (approval rules).
-import { existsSync, readFileSync } from "node:fs";
+// unreadable input or an error answers "deny". In unattended sessions (any permission_mode but default/plan) "ask" would be approved
+// without the owner seeing it, so critical operations answer "deny" there. The lists mirror docs/dashboard-api.md (frozen paths) and CLAUDE.md (approval rules).
+import { lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 /** Security-sensitive paths: editing them needs approval (security policy, authentication, authorization, enforcement, gates). */
 const SENSITIVE = [
   /^src\/server\//, /^src\/app\/api\//, /^src\/proxy\.ts$/, /^src\/lib\/(csp|site-only|store)\.ts$/, /^next\.config\.ts$/,
   /^examples\/hooks\//, /^examples\/python\//, /^examples\/claude-quickstart\/tend-client\.mjs$/, /^public\/sdk\//,
   /^\.github\//, /^\.zap\//, /^ci\//, /^scripts\/(deploy-check|check-production-config)\.mjs$/, /^scripts\/ci\//, /^redteam\//,
-  /^DEPLOY_CHECK_ONLY$/, /^\.vercelignore$/, /^vercel\.json$/, /^package(-lock)?\.json$/, /^\.claude\//, /^CLAUDE\.md$/, /^AGENTS\.md$/,
+  /^DEPLOY_CHECK_ONLY$/, /^\.vercelignore$/, /^vercel\.json$/, /^package(-lock)?\.json$/, /^\.claude\//i, /^CLAUDE\.md$/i, /^AGENTS\.md$/i, /^\.git\//, /^\.mcp\.json$/, /^\.husky\//, /^\.npmrc$/,
 ];
 /** Never: secrets in files. */
-const SECRET_FILE = /(^|\/)(\.env(\.[\w.-]+)?|\.vercel\/[^/]+|[^/]*\.pem|id_[a-z0-9]+)$/i;
+const SECRET_FILE = /(^|\/)(\.env(?!\.(example|sample|template)$)(\.[\w.-]+)?|\.vercel\/[^/]+|[^/]*\.pem|id_[a-z0-9]+|\.credentials\.json|\.config\/gh\/hosts\.yml|\.git-credentials|\.netrc|\.pgpass|\.npmrc|\.docker\/config\.json|\.aws\/credentials)$/i;
 
 const deny = (why) => ({ decision: "deny", why });
 const ask = (why) => ({ decision: "ask", why });
+const NEEDS_OWNER = "needs the owner; run in default permission mode so the owner is asked: ";
 
-/** Repository-relative path, for the main checkout and any worktree (each has its own root). */
+/** Attended = the owner sees every "ask". Anything else, also a missing or unknown mode, is unattended (fail closed). */
+export const attended = (input) => ["default", "plan"].includes(input?.permission_mode);
+
+/** Configuration the guard and the agents run on: in the live checkout only the owner changes it (worktrees may, via a reviewed PR). */
+const CONFIG = /^(\.claude\/(settings(\.local)?\.json|hooks\/|agents\/|commands\/|skills\/)|CLAUDE\.md$|AGENTS\.md$|\.git\/|\.mcp\.json$|\.husky\/|\.npmrc$)/i; // case-insensitive: macOS
+// Tripwire, not a boundary: shell can always obfuscate a path (variables, globs, base64, a script written elsewhere).
+const CONFIG_MENTION = /\/etc\/claude-code|(~|\$HOME|\$\{HOME\}|\/root|\/home\/[^\s\/]+)\/\.claude\b|\.claude\/(settings|hooks|agents|commands|skills)|\bCLAUDE\.md|\bAGENTS\.md|\.git\/(hooks|config)|core\.(hooksPath|fsmonitor)|\.mcp\.json|\.husky\b|\.npmrc/i;
+const WRITE_VERB = /(?<!-)>|\btee\b|\bsed\s+(-[a-z]*i|--in-place)|\bperl\s+-[a-z]*i|\bdd\b[^|;&]*\sof=|\b(mv|cp|rm|ln|mkdir|chmod|truncate|install|patch|rsync)\s|\bgit\s+(checkout|restore|apply|config)\b|\b(python3?|node|ruby)\s+-[ec]\b/i;
+/** rm -rf of build/cache dirs or /tmp/ only, nothing clever: routine work stays autonomous. */
+const BUILD_DIR = /^(\.\/)?(\.next|build|out|coverage|node_modules\/\.cache)\/?$/;
+// /tmp/ plus real name segments only: no "", "." or ".." segment, no glob, ~, $, quotes or shell syntax.
+const tmpTarget = (t) => t.startsWith("/tmp/") && !/[\s*~$`;&|()<>\\'"]/.test(t) && t.slice(5).replace(/\/$/, "").split("/").every((x) => x && x !== "." && x !== "..");
+const safeRm = (cmd) => { const m = /^\s*rm\s+((?:-\S+\s+)+)(.+?)\s*$/.exec(cmd); return !!m && !cmd.includes("..") && m[2].split(/\s+/).every((t) => BUILD_DIR.test(t) || tmpTarget(t)); };
+/** Follow every component through symlinks (dangling ones too, and ../ after a link is taken from the link's target); null if it cannot be resolved. */
+function realAbs(file) {
+  let cur = path.parse(file).root, queue = file.slice(cur.length).split("/"), hops = 0;
+  while (queue.length) {
+    const c = queue.shift();
+    if (!c || c === ".") continue;
+    if (c === "..") { cur = path.dirname(cur); continue; }
+    const next = path.join(cur, c);
+    try {
+      if (lstatSync(next).isSymbolicLink()) {
+        if (++hops > 40) return null;
+        const t = readlinkSync(next);
+        if (path.isAbsolute(t)) cur = path.parse(t).root;
+        queue = t.split("/").concat(queue);
+        continue;
+      }
+    } catch (e) { if (e.code !== "ENOENT" && e.code !== "ENOTDIR") return null; } // missing: the rest is taken as written
+    cur = next;
+  }
+  return cur;
+}
+const real = (p) => { try { return realpathSync(p); } catch { return p; } };
+
+/** Under `dir`, or `dir` itself. */
+const inside = (p, dir) => p === dir || p.startsWith(dir + "/");
+/** A linked worktree: `.git` is a FILE whose gitdir: points where `ok` accepts. A bare `.git` marker someone planted proves nothing. */
+function isWorktree(dir, ok) {
+  try {
+    const f = path.join(dir, ".git");
+    const g = lstatSync(f).isFile() && /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(f, "utf8"));
+    return !!g && ok(real(path.resolve(dir, g[1])) + "/");
+  } catch { return false; }
+}
+/** The root a path is relative to. In the project: the project, or a worktree .claude/worktrees/<name> registered in <project>/.git/worktrees/. */
+function gitRoot(abs, cwd) {
+  const project = real(process.env.CLAUDE_PROJECT_DIR || cwd);
+  if (inside(abs, project)) {
+    const w = /^\.claude\/worktrees\/[^/]+/.exec(path.relative(project, abs));
+    return w && isWorktree(path.join(project, w[0]), (g) => g.startsWith(project + "/.git/worktrees/")) ? path.join(project, w[0]) : project;
+  }
+  for (let dir = path.dirname(abs); ; dir = path.dirname(dir)) { // elsewhere: a real .git directory or a valid linked worktree
+    try { if (lstatSync(path.join(dir, ".git")).isDirectory() || isWorktree(dir, (g) => g.includes("/.git/worktrees/"))) return dir; } catch { /* no .git here */ }
+    if (dir === path.dirname(dir)) return cwd;
+  }
+}
 export function repoPath(file, cwd = process.cwd()) {
-  let abs = path.resolve(cwd, file), dir = path.dirname(abs);
-  while (dir !== path.dirname(dir) && !existsSync(path.join(dir, ".git"))) dir = path.dirname(dir);
-  return path.relative(existsSync(path.join(dir, ".git")) ? dir : cwd, abs).split(path.sep).join("/");
+  const abs = path.resolve(cwd, file);
+  return path.relative(gitRoot(abs, cwd), abs).split(path.sep).join("/");
+}
+/** Is this file in the live project checkout (not in a separate worktree)? */
+function isLive(file, cwd) {
+  const abs = real(path.resolve(cwd, file));
+  return gitRoot(abs, real(cwd)) === real(process.env.CLAUDE_PROJECT_DIR || cwd);
+}
+/** Outside the project and not scratch space, or Claude Code's own user/managed settings: unattended sessions never write there. */
+const PROTECTED = [...new Set([os.homedir(), "/root"])].map((h) => `${h}/.claude`).concat("/etc/claude-code");
+function farOutside(p, cwd) {
+  const roots = (x) => [x, real(x)];
+  return PROTECTED.some((d) => inside(p, d)) || !roots(process.env.CLAUDE_PROJECT_DIR || cwd).concat(roots(os.tmpdir()), "/tmp").some((d) => inside(p, d));
 }
 
+const G = String.raw`\bgit\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*`; // git, with options such as -C <dir> before the subcommand
+const git = (re, flags) => new RegExp(G + re.source, flags);
+// The word vercel/vc anywhere (also after a path: node_modules/.bin/vercel), never vercel.json, *.vercel.app, .vercelignore. Position-free on purpose:
+// wrappers and assignments (sudo, FOO=1, xargs ...) cannot hide it. False positives (echo vercel) are accepted.
+const VC_WORD = String.raw`(?<![\w.-])(?:vercel|vc)(?![\w.:-])`;
+const VC_FLAGS = String.raw`(?:--prod\b|--target[=\s]+production\b|\bpromote\b|\brollback\b|\balias\b|\benv\s+(?:pull|add|rm)\b)`;
+// A token that starts with ... : after start, space, quote, / < = (
+const TOKEN = String.raw`(?:^|[\s"'/<=({,])`;
+// What may follow a dump command: end, a pipe or separator, a redirection, a comment.
+const END = String.raw`(?=$|[|;&)}\n\x60<>#]|\d+[<>])`;
+// A variable whose name says secret (PWD and OLDPWD exactly are not).
+const SECRET_VAR = String.raw`(?!(?:OLDPWD|PWD)(?!\w))\w*(?:TOKEN|SECRET|KEY|PASS|PWD|DATABASE_URL|CRED|AUTH)`;
 const BASH_DENY = [
-  [/\bgit\s+push\b[^|;&]*\s(\+?(refs\/heads\/)?(main|master)\b|[^\s:]+:(refs\/heads\/)?(main|master)\b)/, "pushing to main is never done by an agent: open a pull request"],
-  [/\bgit\s+push\b[^|;&]*\s(--force\b|--force-with-lease\b|-f\b|--mirror\b|--delete\b|-d\b|\+\S)/, "force push, mirror and remote deletes are not allowed"],
-  [/\bvercel\b[^|;&]*(--prod\b|\bpromote\b|\brollback\b|\benv\s+(pull|add|rm)\b)/, "production deploys and Vercel environment changes need the owner"],
-  [/\b(cat|less|more|head|tail|bat|cp|scp|base64|xxd|strings|grep)\b[^|;&]*(^|\s|\/)\.env(\.[\w.-]+)?(\s|$)/, "reading .env files is not allowed"],
-  [/\b(printenv|env)\s*($|\|)|\bexport\s+-p\b/, "dumping the environment can print secrets"],
+  [git(/push\b[^|;&]*\s(\+?(refs\/heads\/)?(main|master)\b|\S*:(refs\/heads\/)?(main|master)\b)/), "pushing to main is never done by an agent: open a pull request"],
+  [git(/push\b[^|;&]*\s(--force\b|--force-with-lease\b|-[a-z]*[fd][a-z]*(?=\s|$)|--mirror\b|--delete\b|--all\b|:[^\s:]|\+\S)/), "force push, mirror, --all and remote deletes are not allowed"],
+  [new RegExp(String.raw`${VC_WORD}[^|;&]*${VC_FLAGS}|${VC_FLAGS}[^|;&]*${VC_WORD}`), "production deploys and Vercel environment changes need the owner"],
+  [new RegExp(String.raw`${TOKEN}(\.env(?!\w)(?!\.(example|sample|template)(?![\w-]))|\.(?:[\[{]|e[^\s"']{0,2}[*?\[{])|id_(?:rsa|ed25519|ecdsa|dsa|[^\s"'/]{0,3}[*?\[{])|\.vercel(?![\w.-])|\.(?:credentials\.json|netrc|pgpass|npmrc|git-credentials)(?![\w-])|\.config\/gh\/hosts\.yml|\.docker\/config\.json|\.aws\/credentials|\.n[?*]trc|\.git-cred[\w.-]*[*?]|\.aws\/cred[\w.-]*[*?]|\.config\/gh\/h[\w.-]*[*?]|i[?*]_rsa|\.cred[\w.-]*[*?])|\.pem(?![\w-])`), "secret files (.env*, .vercel/, *.pem, ssh keys) are not read from the shell"],
+  [/\bgh\s+auth\s+(token\b|status\b[^|;&]*\s-[a-z]*t[a-z]*(?=\s|$))|--show-token\b/, "this prints a credential"],
+  [new RegExp(String.raw`(?<![\w.:-])(?:print` + String.raw`env|env)(?:\s+(?:--(?:unset|chdir|split-string)\s+\S+|-[0-9a-zA-Z]*[uCS]\s+\S+|-\S*))*\s*${END}|\bexport\s+-p\b|\b(declare|typeset)\s+-[a-z]*[xp]|(?<![\w.:-])(set|export)\s*${END}|\bcompgen\s+-[a-z]*v|\/proc\/[^\s]*\/environ|\b(node|nodejs|bun|deno)\b[^|;&]*\s-[a-z]*[ep]\b[^|&]*process\.env(?![\w.\[])|\bpython3?\b[^|;&]*\s-c\b[^|&]*os\.environ(?!\[|\.get\b)`), "dumping the environment can print secrets"],
+  [new RegExp(String.raw`(?<![\w.:-])print` + String.raw`env\s+(?:-\S+\s+)*${SECRET_VAR}|\b(?:echo|printf)\b[^|;&\n]*\$\{?${SECRET_VAR}`, "i"), "reading a secret variable"],
 ];
 const BASH_ASK = [
-  [/\bgit\s+(merge|rebase|cherry-pick)\b/, "merging or rewriting history: confirm the target is not main"],
-  [/\bgit\s+(reset\s+--hard|clean\s+-[a-z]*f|branch\s+-D|worktree\s+remove\s+--force|checkout\s+--\s|restore\s+\.)/, "destructive git command"],
-  [/\brm\s+-[a-z]*r[a-z]*f|\brm\s+-[a-z]*f[a-z]*r|\bfind\b[^|;&]*\s-delete\b|\bshred\b|\btruncate\s+-s/, "destructive file command"],
-  [/\b(drop\s+(table|database|schema|role|owned)|truncate\s+table|delete\s+from|alter\s+role|grant\s|revoke\s)/i, "database write or permission change"],
-  [/\b(psql|pg_dump|pg_restore|pg_ctl)\b|postgres(ql)?:\/\/(?![^/@\s]*@?(127\.0\.0\.1|localhost)[:/])/, "database command: confirm it targets a local test server, never production"],
-  [/\bgh\s+(pr\s+merge|api\b[^|;&]*(-X|--method)\s*(PUT|POST|PATCH|DELETE))|\bgh\s+(release|repo\s+(delete|edit))/, "GitHub write: merges, settings and releases need the owner"],
-  [/\bvercel\b/, "Vercel CLI: deployments need the owner"],
+  [git(/(merge|rebase|cherry-pick)\b/), "merging or rewriting history: confirm the target is not main"],
+  [git(/(reset\s+--hard|clean\b[^|;&]*\s-[a-z]*f|branch\s+-D|worktree\s+remove\s+--force|checkout\s+(--\s|\.(\s|$))|restore\b(?![^|;&]*(--staged|\s-S\b)))/), "destructive git command", true],
+  [/\brm(?=\s)(?=[^|;&\n]*\s(-[a-z]*r[a-z]*|--recursive)(?=\s|$))|\bfind\b[^|;&]*\s-delete\b|\bshred\b|\btruncate\s+-s/i, "destructive file command", (c) => !safeRm(c)],
+  [/\b(drop\s+(table|database|schema|role|owned)|truncate\s+table|delete\s+from|alter\s+role|grant\s|revoke\s)/i, "database write or permission change", true],
+  [/\b(psql|pg_dump|pg_restore|pg_ctl)\b|postgres(ql)?:\/\/(?![^/@\s]*@?(127\.0\.0\.1|localhost)[:/])/, "database command: confirm it targets a local test server, never production", true],
+  [/\bgh\s+(pr\s+merge|api\b[^|;&]*((-X|--method)[\s=]*(PUT|POST|PATCH|DELETE)|\s(-f|-F|--field|--raw-field|--input)\b))|\bgh\s+(release|secret|variable|workflow\s+run|repo\s+(delete|edit))/i, "GitHub write: merges, settings and releases need the owner", true],
+  [new RegExp(VC_WORD), "Vercel CLI: deployments need the owner", true],
+  [git(/\S+[^|;&]*\s--no-verify\b/), "skipping hooks is not allowed", true],
+  [git(/commit\b[^|;&]*\s-[a-z]*n[a-z]*(?=[\s|;&)}<>#\x60]|$)/), "skipping hooks is not allowed", true, true], // -n: tested on `flagsOnly`
+  [/\bgit\b[^|;&]*\s(-c\s*|--config-env[=\s])(core\.(hooksPath|fsmonitor|sshCommand)|alias\.[^\s=]*=!)|\bgit\b[^|;&]*\s--config-env[=\s]alias\.|\bGIT_CONFIG_(PARAMETERS|COUNT|KEY_\w*|VALUE_\w*)=/i, "git config on the command line can run arbitrary commands", true],
   [/\bnpm\s+(install|i|add|uninstall|remove|update)\b(?!\s*$)|\bnpm\s+publish\b/, "dependency change: package.json is security-sensitive"],
 ];
-const VERCEL_WRITE = /^mcp__Vercel__(create|edit|update|delete|remove|request_|assign|buy|cancel|patch|put|pause|unpause|approve|complete|start_rolling|invalidate|issue|activate|revoke|restore|stage|add_|upsert|replace|verify|rerequest|retry|accept|authorize|upload|write|run_session|kill|stop|extend|fork)/;
-const GITHUB_WRITE = /^mcp__github__(merge_pull_request|enable_pr_auto_merge|push_files|create_or_update_file|delete_file|update_pull_request_branch|create_branch|create_repository|fork_repository|run_secret_scanning|actions_run_trigger)$/;
+/** Read-only MCP tool names; any other mcp__<server>__<tool> is a write (deploy, send, create, update, delete ...). */
+const MCP_READ = /^((get|list|search|read|fetch|query|view|count|aggregate|describe|check|resolve|peek|help|whats_new)([_-]|$)|.*[_-](list|get|read)$|web_fetch_)/;
+/** A write verb as a whole word anywhere in the name wins, even after a read prefix (get_and_delete). */
+const MCP_WRITE = /^run[_-]|(^|[_-])(delete|create|update|merge|send|deploy|purge|drop|pop|reset|mark|set|add|remove|cancel|promote|rollback|write|push|trigger|rerun|publish|upload|archive|edit|trash|schedule|save|move|rename|share|insert|patch|modify|apply|exec|execute|import|approve|invite|submit|restore|upsert|replace|clear|start|stop)([_-]|$)|(^|[_-])(?<!^(get|read|view)[_-])post([_-]|$)/;
+/** Secrets named in a Grep/Glob path or glob. */
+/** Directories that hold credentials: no Grep/Glob under them (the project's own .claude is fine, ~/.claude is not). */
+const SECRET_DIR = /(^|\/)(\.(aws|docker|ssh|vercel)|\.config\/gh)(\/|$)/;
+const SECRET_GLOB = /(^|\/)(\.env(?!\.(example|sample|template)$)|\.(?:[*?\[{]|e[^\s/]{0,2}[*?\[{])|\.vercel(\/|$)|[^/]*\.pem|id_[a-z0-9*]+|\.credentials\.json|\.config\/gh\/hosts\.yml|\.git-credentials|\.netrc|\.pgpass|\.npmrc|\.docker\/config\.json|\.aws\/credentials)|[{,]env[,}]|\*\.env|\{[^}]*\.env/i;
 
 /** The decision for one PreToolUse input: { decision: "deny" | "ask" | "allow", why }. */
 export function decide(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.tool_name !== "string" || !input.tool_name) return deny("guard could not read this call");
   const tool = input?.tool_name ?? "", ti = input?.tool_input ?? {}, cwd = input?.cwd ?? process.cwd();
   if (["Edit", "Write", "MultiEdit", "NotebookEdit", "Read"].includes(tool)) {
     const file = ti.file_path ?? ti.notebook_path ?? "";
     if (!file) return ask("no file path in the tool call");
-    const rel = repoPath(file, cwd);
-    if (SECRET_FILE.test(rel)) return deny(`${rel} may hold secrets`);
-    if (tool === "Read") return { decision: "allow" };
-    if (rel.startsWith("../")) return ask(`${rel} is outside this repository`);
-    if (SENSITIVE.some((re) => re.test(rel))) return ask(`${rel} is security-sensitive (CLAUDE.md): the owner approves this edit`);
+    // Judge the path as given and as resolved through symlinks; the stricter answer wins.
+    const abs = path.resolve(cwd, file), seen = [], resolved = realAbs(path.isAbsolute(file) ? file : `${cwd}/${file}`); // not collapsed first: link/../x
+    for (const p of new Set(resolved ? [abs, resolved] : [abs])) {
+      const rel = repoPath(p, cwd);
+      if (SECRET_FILE.test(rel)) return deny(`${rel} may hold secrets`);
+      if (tool === "Read") continue;
+      if (CONFIG.test(rel) && !attended(input) && isLive(p, cwd)) return deny(NEEDS_OWNER + `${rel} is guard/agent configuration`);
+      if (!attended(input) && !inside(p, real(process.env.CLAUDE_PROJECT_DIR || cwd)) && farOutside(p, cwd)) return deny(NEEDS_OWNER + `${p} is outside the project and scratch space, or user/managed settings`);
+      if (rel.startsWith("../") && !inside(p, real(os.tmpdir())) && !inside(p, "/tmp")) seen.push(ask(`${rel} is outside this repository`));
+      else if (SENSITIVE.some((re) => re.test(rel))) seen.push(ask(`${rel} is security-sensitive (CLAUDE.md): the owner approves this edit`));
+    }
+    if (!resolved && tool !== "Read") return attended(input) ? ask("this path cannot be resolved (symlink loop or unreadable)") : deny(NEEDS_OWNER + "this path cannot be resolved");
+    if (seen.length) return seen[0];
     return { decision: "allow" };
   }
   if (tool === "Bash") {
-    const cmd = String(ti.command ?? "");
-    for (const [re, why] of BASH_DENY) if (re.test(cmd)) return deny(why);
-    for (const [re, why] of BASH_ASK) if (re.test(cmd)) return ask(why);
+    const cmd = String(ti.command ?? ""), norm = cmd.replace(/\$(?=["'])|["'\\]/g, ""); // quotes and backslashes must not hide a word: git push origin "main"
+    // For the commit -n check only: the text of -m/--message/-F is blanked unless it holds a command substitution; the rest is checked with quotes stripped.
+    const flagsOnly = cmd.replace(/(\s(?:-[a-zA-Z]*[mF]|--message|--file)(?:=|\s*))("[^"]*"|'[^']*'|\S+)/g, (m, flag, arg) => (/\$\(|`/.test(arg) ? m : `${flag}""`)).replace(/["'\\]/g, "");
+    const hit = (re) => re.test(cmd) || re.test(norm);
+    for (const [re, why] of BASH_DENY) if (hit(re)) return deny(why);
+    let first;
+    for (const [re, why, crit, unq] of BASH_ASK) if (unq ? re.test(flagsOnly) : hit(re)) {
+      if (!attended(input) && (typeof crit === "function" ? crit(cmd) : crit)) return deny(NEEDS_OWNER + why);
+      first ??= ask(why);
+    }
+    if (hit(CONFIG_MENTION) && hit(WRITE_VERB)) return attended(input) ? first ?? ask("writes guard/agent configuration") : deny(NEEDS_OWNER + "writes guard/agent configuration");
+    return first ?? { decision: "allow" };
+  }
+  if (tool === "Grep" || tool === "Glob") {
+    const named = [ti.path, ti.glob, tool === "Glob" && ti.pattern].filter((x) => typeof x === "string");
+    const dirs = typeof ti.path === "string" ? [ti.path, path.resolve(cwd, ti.path), realAbs(path.resolve(cwd, ti.path)) ?? ""] : [];
+    const homes = [...new Set([os.homedir(), "/root"])], home = homes.map((h) => `${h}/.claude`);
+    const bareHome = dirs.some((d) => d && (/^(~|\$HOME|\$\{HOME\})\/?$/.test(d) || homes.some((h) => h === d || h.startsWith(d.replace(/\/$/, "") + "/")))); // the home directory or an ancestor
+    if (bareHome && !named.some((x) => SECRET_GLOB.test(x) || SECRET_DIR.test(x))) return attended(input) ? ask("searching the home directory reaches credentials") : deny(NEEDS_OWNER + "searching the home directory reaches credentials");
+    if (named.some((x) => SECRET_GLOB.test(x) || SECRET_DIR.test(x)) || dirs.some((d) => SECRET_DIR.test(d) || home.some((h) => inside(d, h)) || /^(~|\$HOME|\$\{HOME\})\/\.claude(\/|$)/.test(d))) return deny("searching for secret files is not allowed");
     return { decision: "allow" };
   }
-  if (VERCEL_WRITE.test(tool)) return ask("Vercel change: deployments, settings and variables need the owner");
-  if (GITHUB_WRITE.test(tool)) return ask("GitHub write: merges and repository changes need the owner");
+  const mcp = /^mcp__.+?__(.*)$/.exec(tool);
+  if (mcp && (MCP_WRITE.test(mcp[1]) || !MCP_READ.test(mcp[1]))) return attended(input) ? ask(`${tool} may change something outside this repository: the owner approves`) : deny(NEEDS_OWNER + `${tool} is not a read-only tool`);
   return { decision: "allow" };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Run as the hook (not imported). Compared as real paths: a symlink, a space or a %-encoded path must not turn the hook into a silent no-op.
+let isMain = false;
+try { isMain = fileURLToPath(import.meta.url) === realpathSync(process.argv[1]); } catch { /* imported, no script path */ }
+if (isMain) {
   let out;
   try {
     const input = JSON.parse(readFileSync(0, "utf8"));
     const r = decide(input);
     out = r.decision === "allow" ? undefined : r;
   } catch (e) {
-    out = ask(`guard could not check this call (${e.message.slice(0, 80)}): asking instead of allowing`);
+    out = deny(`guard could not check this call (${e.message.slice(0, 80)}): the mode is unknown, so denying instead of allowing`);
   }
   if (out) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: out.decision, permissionDecisionReason: `TEND guard: ${out.why}` } }));
   process.exit(0);
