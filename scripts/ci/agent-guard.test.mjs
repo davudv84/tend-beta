@@ -495,3 +495,9 @@ test("GUARD-53 set, export and env inside a larger token are not dumps; a path b
   all(["npm run tester:export", "npm run tester:env", "npm run a-set", "npm run x.env"], "allow");
   all(["/usr/bin/env", "/usr/bin/printenv"], "deny");
 });
+
+test("GUARD-54 commit -n is caught before any separator, redirection, grouping or substitution end", () => {
+  askDeny(["git commit -n; true", "git commit -n&&true", "git commit -n|cat", "git commit -n>x", "git commit -an;", "git commit -m x -n;", "{ git commit -n; }", "(git commit -n)",
+    "git commit -m \"$(git commit -n)\"", "git commit -m \"`git commit -n`\"", "git commit -n # c", "git commit -n"]);
+  for (const c of ["git commit -m \"fix -n flag\"", "git commit -m x", "git commit -m x; git status"]) assert.equal(bash(c, "auto"), "allow", c);
+});
