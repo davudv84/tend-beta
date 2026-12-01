@@ -6,7 +6,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { attended, decide } from "../../.claude/hooks/guard.mjs";
+import { attended, BASH_REGEXES, decide, runCli } from "../../.claude/hooks/guard.mjs";
 
 const root = path.resolve(import.meta.dirname, "../..");
 // GUARD-1..6 run attended (the owner sees every "ask"); GUARD-7+ vary the permission mode.
@@ -569,9 +569,11 @@ test("GUARD-66 destructive and administrative database tools are critical: asked
 });
 
 test("GUARD-67 an empty expansion inside a word does not hide a command", () => {
-  all(["v$@ercel deploy --prod", "cat .e$@nv", "git push origin ma$@in", "g$@it push --force", "v${x}ercel deploy --prod", "git push origin ma$(true)in", "cat .e`true`nv", "cat .e${x}nv"], "deny");
-  askDeny(["v$@ercel deploy", "v$*ercel deploy", "v${x}ercel deploy", "v$(true)ercel deploy", "v``ercel deploy", "p$@sql -h prod", "dr$@opdb x", "echo a$@b", "echo ma${x}in", "ls a$1b"]);
-  all(["echo ${HOME}/x", "echo file-$(date +%s).log", "echo \"$(git rev-parse HEAD)\"", "cd \"$(dirname \"$0\")\"", "x=$(cat package.json)", "echo $1 $@", "TEND_TEST_DATABASE_URL=postgres://tend_test@127.0.0.1:54329/postgres npm test"], "allow");
+  all(["v$@ercel deploy --prod", "cat .e$@nv", "git push origin ma$@in", "g$@it push --force", "v${x}ercel deploy --prod", "git push origin ma$(true)in", "cat .e`true`nv", "cat .e${x}nv", "v$((0))ercel deploy --prod", "v$((0))ercel --prod", "v\"$@\"ercel deploy --prod",
+    "v${x:-}ercel deploy --prod", "git push origin m${a}ain", "git push origin ma${IFS}in", "git push origin ma$((0))in", "git push origin ma$[0]in"], "deny");
+  askDeny(["v$@ercel deploy", "v$*ercel deploy", "v$1ercel", "v${x}ercel deploy", "v$(true)ercel deploy", "v``ercel deploy", "p$@sql -h prod", "dr$@opdb x", "v$((0))ercel deploy"]);
+  all(["echo ${HOME}/x", "echo file-$(date +%s).log", "echo \"$(git rev-parse HEAD)\"", "cd \"$(dirname \"$0\")\"", "x=$(cat package.json)", "echo $1 $@", "TEND_TEST_DATABASE_URL=postgres://tend_test@127.0.0.1:54329/postgres npm test",
+    "git tag v$(node -p 1).0", "echo \"v${VERSION}\"", "git commit -m \"bump to v${VER}.0\"", "ls a.$(date +%s).log", "echo a$(date)b", "echo a$@b", "echo ma${x}in", "ls out_$(date +%s).log", "npm test -- --grep \"x${y}z\""], "allow");
 });
 
 test("GUARD-68 input too long to check in time is never let through: asked when attended, denied when unattended", () => {
@@ -627,4 +629,54 @@ test("GUARD-61 vercel --version, -v, help and whoami are harmless only as the wh
   all(["vercel --version", "vercel -v", "vercel help", "vercel whoami", "vc whoami", "vercel --version && npm test", "npm test; vercel whoami"], "allow");
   askDeny(["vercel","vercel --version; vercel deploy", "vercel whoami x", "echo $(vercel whoami)", "vercel -v | vercel deploy", "vercel \"--version\""]);
   all(["vercel -v --prod", "vercel help alias"], "deny");
+});
+
+test("GUARD-70 the Grep length cap exempts the pattern by key: a path equal to the pattern is still capped", () => {
+  const long = "x".repeat(5000), at = (ti, permission_mode) => decide({ tool_name: "Grep", tool_input: ti, cwd: root, permission_mode }).decision;
+  assert.equal(at({ pattern: long }, "auto"), "allow");
+  assert.equal(at({ pattern: long, path: long }, "default"), "ask");
+  assert.equal(at({ pattern: long, path: long }, "auto"), "deny");
+  assert.equal(at({ pattern: long, glob: long }, "auto"), "deny");
+});
+
+test("GUARD-71 every Bash rule stays fast on adversarial input at the cap, for the raw, unquoted and expansion-free command", () => {
+  const reps = (u, n) => u.repeat(Math.ceil(n / u.length)).slice(0, n);
+  const units = ["git -", "git -x ", "git -c ", "${", "{", "$(", "\"", "'", "\\", "-", " ", "git push ", "git commit -m ", "$@", "`"];
+  let seed = 12345; const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  const alphabet = ["git ", "-", "-c ", "$", "{", "}", "(", ")", "\"", "'", "\\", " ", "`", "a", ";", "|", "push "];
+  const fuzz = [1, 2, 3].map(() => Array.from({ length: 6000 }, () => alphabet[Math.floor(rnd() * alphabet.length)]).join("").slice(0, 12_000));
+  const inputs = [...units.map((u) => reps(u, 12_000)), ...fuzz];
+  let worst = 0, worstRule = "";
+  for (const c of inputs) {
+    const norm = c.replace(/\$(?=["'])|["'\\]/g, ""), bare = norm.replace(/\$[@*\d]|\$\{[^{}]{0,200}\}|`[^`]{0,200}`/g, "");
+    for (const re of BASH_REGEXES) for (const s of [c, norm, bare]) {
+      re.lastIndex = 0; const t = performance.now(); re.test(s); const d = performance.now() - t;
+      if (d > worst) { worst = d; worstRule = String(re).slice(0, 60); }
+    }
+    const t = performance.now(); decide({ tool_name: "Bash", tool_input: { command: c }, cwd: root, permission_mode: "auto" });
+    assert.ok(performance.now() - t < 1000, `decide on ${JSON.stringify(c.slice(0, 20))}: ${(performance.now() - t).toFixed(0)} ms`);
+  }
+  assert.ok(worst < 200, `rule ${worstRule}: ${worst.toFixed(0)} ms`);
+  console.log(`# worst single rule: ${worst.toFixed(0)} ms (${worstRule})`);
+});
+
+test("GUARD-72 the watchdog denies and exits 2 when decide() does not answer in time (injected, no environment switch)", async () => {
+  const mk = (command) => JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd: root, permission_mode: "auto" });
+  const t = performance.now();
+  const r = await runCli(mk("ls"), { decideModule: new URL("./fixtures/spin-decide.mjs", import.meta.url).href, watchdogMs: 300 });
+  assert.ok(performance.now() - t < 3000);
+  assert.equal(r.exitCode, 2);
+  assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, "deny");
+  assert.match(r.stderr, /did not finish/);
+  // The real decide module through the same path answers normally.
+  const ok = await runCli(mk("ls"));
+  assert.deepEqual([ok.exitCode, ok.stdout], [0, ""]);
+  const bad = await runCli(mk("cat ." + "env"));
+  assert.equal(JSON.parse(bad.stdout).hookSpecificOutput.permissionDecision, "deny");
+  const junk = await runCli("not json");
+  assert.equal(JSON.parse(junk.stdout).hookSpecificOutput.permissionDecision, "deny");
+});
+
+test("GUARD-73 the guard reads no test-only environment variable", () => {
+  assert.doesNotMatch(readFileSync(path.join(root, ".claude/hooks/guard.mjs"), "utf8"), /TEND_GUARD_/);
 });

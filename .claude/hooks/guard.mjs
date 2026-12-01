@@ -7,6 +7,7 @@ import { lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 
 /** Security-sensitive paths: editing them needs approval (security policy, authentication, authorization, enforcement, gates). */
 const SENSITIVE = [
@@ -116,9 +117,8 @@ const SECRET_USE = String.raw`\$\{?${SECRET_VAR}`;
 // Commands that print or send their arguments: a secret variable must not reach them (echo/printf are in the rule below).
 const SINK = "cat|tac|tee|curl|wget|nc|ncat|netcat|socat|telnet|base64|xxd|hexdump|head|tail|less|strings|openssl";
 // $@ $* $1 ${...} $(...) `...`, bounded so no input makes them slow.
-const EXPANSION = /\$[@*\d]|\$\{[^{}]{0,200}\}|\$\([^()]{0,200}\)|`[^`]{0,200}`/g;
+const EXPANSION = /\$[@*\d]|\$\{[^{}]{0,200}\}|\$\(\([^()]{0,200}\)\)|\$\[[^\]]{0,200}\]|\$\([^()]{0,200}\)|`[^`]{0,200}`/g;
 const stripExpansions = (s) => { for (let i = 0; i < 5; i++) { const t = s.replace(EXPANSION, ""); if (t === s) break; s = t; } return s; };
-const SPLIT_WORD = /[\w.](?:\$[@*\d]|\$\{[^{}]{0,200}\}|\$\([^()]{0,200}\)|`[^`]{0,200}`)[\w.]/;
 const VC_RE = new RegExp(VC_WORD);
 // Harmless only when it is the whole segment: vercel --version, -v, help, whoami.
 const vcSafe = (cmd) => { const segs = cmd.split(/&&|\|\||[;|&\n]/).filter((s) => VC_RE.test(s)); return segs.length > 0 && segs.every((s) => /^\s*(?:vercel|vc)\s+(?:--version|-v|help|whoami)\s*$/.test(s)); };
@@ -176,12 +176,14 @@ const BASH_ASK = [
   [DB_RE, "database command: confirm it targets a local test server, never production", true],
   [/\bgh\s+(pr\s+merge|api\b[^|;&]*((-X|--method)[\s=]*(PUT|POST|PATCH|DELETE)|\s(-f|-F|--field|--raw-field|--input)\b))|\bgh\s+(release|secret|variable|workflow\s+run|repo\s+(delete|edit))/i, "GitHub write: merges, settings and releases need the owner", true],
   [VC_RE, "Vercel CLI: deployments need the owner", true],
-  [SPLIT_WORD, "an expansion inside a word can hide a command (v$@ercel): write the word out", true],
-  [git(/\S+[^|;&]*\s--no-verify\b/), "skipping hooks is not allowed", true],
+  [/\bgit\s[^|;&]*\s--no-verify\b/, "skipping hooks is not allowed", true], // linear; the earlier form with the option prefix was cubic
   [git(/commit\b[^|;&]*\s-[a-z]*n[a-z]*(?=[\s|;&)}<>#\x60]|$)/), "skipping hooks is not allowed", true, true], // -n: tested on `flagsOnly`
   [/\bgit\b[^|;&]*\s(-c\s*|--config-env[=\s])(core\.(hooksPath|fsmonitor|sshCommand)|alias\.[^\s=]*=!)|\bgit\b[^|;&]*\s--config-env[=\s]alias\.|\bGIT_CONFIG_(PARAMETERS|COUNT|KEY_\w*|VALUE_\w*)=/i, "git config on the command line can run arbitrary commands", true],
   [/\bnpm\s+(install|i|add|uninstall|remove|update)\b(?!\s*$)|\bnpm\s+publish\b/, "dependency change: package.json is security-sensitive"],
 ];
+const MESSAGE_ARG = /(\s(?:-[a-zA-Z]*[mF]|--message|--file)(?:=|\s*))("[^"]*"|'[^']*'|\S+)/g;
+/** Every regex a Bash command meets, for the timing test (scripts/ci/agent-guard.test.mjs). */
+export const BASH_REGEXES = [...BASH_DENY, ...BASH_ASK].map(([re]) => re).concat(CONFIG_MENTION, WRITE_VERB, EXPANSION, MESSAGE_ARG);
 /** Read-only MCP tool names; any other mcp__<server>__<tool> is a write (deploy, send, create, update, delete ...). */
 const MCP_READ = /^((get|list|search|read|fetch|query|view|count|aggregate|describe|check|resolve|peek|help|whats_new)([_-]|$)|.*[_-](list|get|read)$|web_fetch_)/;
 /** A write verb as a whole word anywhere in the name wins, even after a read prefix (get_and_delete). */
@@ -203,9 +205,11 @@ export function decide(input) {
   if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.tool_name !== "string" || !input.tool_name) return deny("guard could not read this call");
   const tool = input?.tool_name ?? "", ti = input?.tool_input ?? {}, cwd = input?.cwd ?? process.cwd();
   // Before any regex runs: a string too long to check in time is never let through (see MAX_COMMAND).
-  const limits = [[tool, MAX_NAME, "tool name"], [cwd, MAX_PATH, "cwd"], [ti.command, MAX_COMMAND, "command"], [ti.file_path, MAX_PATH, "path"], [ti.notebook_path, MAX_PATH, "path"], [ti.path, MAX_PATH, "path"], [ti.glob, MAX_PATH, "glob"], [ti.pattern, MAX_PATH, "pattern"]];
-  const long = limits.find(([s, max]) => (typeof s === "string" || s?.length !== undefined) && String(s).length > max && !(tool === "Grep" && s === ti.pattern));
-  if (long) return attended(input) ? ask(`${long[2]} too long to check`) : deny(NEEDS_OWNER + `${long[2]} too long to check`);
+  // A Grep pattern is never matched by the guard, so it has no cap (by key: a path equal to the pattern is still capped).
+  const limits = [["tool name", tool, MAX_NAME], ["cwd", cwd, MAX_PATH], ["command", ti.command, MAX_COMMAND], ["path", ti.file_path, MAX_PATH], ["path", ti.notebook_path, MAX_PATH], ["path", ti.path, MAX_PATH], ["glob", ti.glob, MAX_PATH]];
+  if (tool !== "Grep") limits.push(["pattern", ti.pattern, MAX_PATH]);
+  const long = limits.find(([, s, max]) => (typeof s === "string" || s?.length !== undefined) && String(s).length > max);
+  if (long) return attended(input) ? ask(`${long[0]} too long to check`) : deny(NEEDS_OWNER + `${long[0]} too long to check`);
   if (["Edit", "Write", "MultiEdit", "NotebookEdit", "Read"].includes(tool)) {
     const file = ti.file_path ?? ti.notebook_path ?? "";
     if (!file) return ask("no file path in the tool call");
@@ -227,7 +231,7 @@ export function decide(input) {
   if (tool === "Bash") {
     const cmd = String(ti.command ?? ""), norm = cmd.replace(/\$(?=["'])|["'\\]/g, ""); // quotes and backslashes must not hide a word: git push origin "main"
     // For the commit -n check only: the text of -m/--message/-F is blanked unless it holds a command substitution; the rest is checked with quotes stripped.
-    const flagsOnly = cmd.replace(/(\s(?:-[a-zA-Z]*[mF]|--message|--file)(?:=|\s*))("[^"]*"|'[^']*'|\S+)/g, (m, flag, arg) => (/\$\(|`/.test(arg) ? m : `${flag}""`)).replace(/["'\\]/g, "");
+    const flagsOnly = cmd.replace(MESSAGE_ARG,(m, flag, arg) => (/\$\(|`/.test(arg) ? m : `${flag}""`)).replace(/["'\\]/g, "");
     const bare = stripExpansions(norm); // an empty expansion splits a word (v$@ercel): the rules also see the command without expansions
     const hit = (re) => re.test(cmd) || re.test(norm) || re.test(bare);
     for (const [re, why] of BASH_DENY) if (hit(re)) return deny(why);
@@ -257,16 +261,40 @@ export function decide(input) {
 
 // Run as the hook (not imported). Compared as real paths: a symlink, a space or a %-encoded path must not turn the hook into a silent no-op.
 let isMain = false;
-try { isMain = fileURLToPath(import.meta.url) === realpathSync(process.argv[1]); } catch { /* imported, no script path */ }
-if (isMain) {
-  let out;
+try { isMain = isMainThread && fileURLToPath(import.meta.url) === realpathSync(process.argv[1]); } catch { /* imported, no script path */ }
+if (!isMainThread && workerData?.tendGuard) { // the watchdog's worker: decide, answer, done
+  const mod = workerData.decideModule ? await import(workerData.decideModule) : { decide };
+  parentPort.postMessage(mod.decide(workerData.input));
+}
+/**
+ * The hook body: parse stdin, run decide() in a worker, deny if it has not answered in time. Claude Code lets a call through when a hook times out,
+ * and `timeout` does not exist everywhere (macOS), so the guard bounds itself. `decideModule` and `watchdogMs` exist for the tests only: the CLI below
+ * passes neither, and nothing from stdin, env or argv reaches them.
+ */
+export async function runCli(stdinText, { decideModule, watchdogMs = 6000 } = {}) {
+  let out, exitCode = 0;
   try {
-    const input = JSON.parse(readFileSync(0, "utf8"));
-    const r = decide(input);
+    const input = JSON.parse(stdinText);
+    const r = await new Promise((resolve) => {
+      const w = new Worker(fileURLToPath(import.meta.url), { workerData: { tendGuard: true, input, decideModule } });
+      const timer = setTimeout(() => { w.terminate(); resolve({ ...deny(`the guard did not finish within ${watchdogMs / 1000} s (a command built to be slow to check?): denying instead of letting it through`), timedOut: true }); }, watchdogMs);
+      w.once("message", (m) => { clearTimeout(timer); resolve(m); });
+      w.once("error", (e) => { clearTimeout(timer); resolve(deny(`guard worker failed (${String(e?.message).slice(0, 80)})`)); });
+      w.once("exit", () => { clearTimeout(timer); resolve(deny("guard worker ended without an answer")); });
+    });
     out = r.decision === "allow" ? undefined : r;
+    if (r.timedOut) exitCode = 2;
   } catch (e) {
     out = deny(`guard could not check this call (${e.message.slice(0, 80)}): the mode is unknown, so denying instead of allowing`);
   }
-  if (out) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: out.decision, permissionDecisionReason: `TEND guard: ${out.why}` } }));
-  process.exit(0);
+  const stdout = out ? JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: out.decision, permissionDecisionReason: `TEND guard: ${out.why}` } }) : "";
+  return { stdout, stderr: exitCode ? `TEND guard: ${out.why}\n` : "", exitCode };
+}
+if (isMain) {
+  let text = "";
+  try { text = readFileSync(0, "utf8"); } catch { /* unreadable stdin: runCli denies on the empty text */ }
+  const { stdout, stderr, exitCode } = await runCli(text);
+  if (stdout) process.stdout.write(stdout);
+  if (stderr) process.stderr.write(stderr);
+  process.exit(exitCode);
 }
