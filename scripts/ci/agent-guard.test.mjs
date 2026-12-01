@@ -6,7 +6,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { attended, BASH_REGEXES, decide, runCli } from "../../.claude/hooks/guard.mjs";
+import { attended, BASH_REGEXES, decide, runCli, stripExpansions } from "../../.claude/hooks/guard.mjs";
 
 const root = path.resolve(import.meta.dirname, "../..");
 // GUARD-1..6 run attended (the owner sees every "ask"); GUARD-7+ vary the permission mode.
@@ -648,13 +648,14 @@ test("GUARD-71 every Bash rule stays fast on adversarial input at the cap, for t
   const inputs = [...units.map((u) => reps(u, 12_000)), ...fuzz];
   let worst = 0, worstRule = "";
   for (const c of inputs) {
-    const norm = c.replace(/\$(?=["'])|["'\\]/g, ""), bare = norm.replace(/\$[@*\d]|\$\{[^{}]{0,200}\}|`[^`]{0,200}`/g, "");
+    const norm = c.replace(/\$(?=["'])|["'\\]/g, ""), bare = stripExpansions(norm);
     for (const re of BASH_REGEXES) for (const s of [c, norm, bare]) {
       re.lastIndex = 0; const t = performance.now(); re.test(s); const d = performance.now() - t;
       if (d > worst) { worst = d; worstRule = String(re).slice(0, 60); }
     }
-    const t = performance.now(); decide({ tool_name: "Bash", tool_input: { command: c }, cwd: root, permission_mode: "auto" });
-    assert.ok(performance.now() - t < 1000, `decide on ${JSON.stringify(c.slice(0, 20))}: ${(performance.now() - t).toFixed(0)} ms`);
+    let best = Infinity; // best of 3: a busy runner slows one run, not all three
+    for (let k = 0; k < 3; k++) { const t = performance.now(); decide({ tool_name: "Bash", tool_input: { command: c }, cwd: root, permission_mode: "auto" }); best = Math.min(best, performance.now() - t); }
+    assert.ok(best < 1000, `decide on ${JSON.stringify(c.slice(0, 20))}: ${best.toFixed(0)} ms`);
   }
   assert.ok(worst < 200, `rule ${worstRule}: ${worst.toFixed(0)} ms`);
   console.log(`# worst single rule: ${worst.toFixed(0)} ms (${worstRule})`);
@@ -668,6 +669,11 @@ test("GUARD-72 the watchdog denies and exits 2 when decide() does not answer in 
   assert.equal(r.exitCode, 2);
   assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, "deny");
   assert.match(r.stderr, /did not finish/);
+  // An answer without a valid decision is denied, never printed as is.
+  for (const c of ["string", "maybe"]) {
+    const b = await runCli(mk(c), { decideModule: new URL("./fixtures/bad-decide.mjs", import.meta.url).href });
+    assert.equal(JSON.parse(b.stdout).hookSpecificOutput.permissionDecision, "deny", c);
+  }
   // The real decide module through the same path answers normally.
   const ok = await runCli(mk("ls"));
   assert.deepEqual([ok.exitCode, ok.stdout], [0, ""]);

@@ -118,7 +118,7 @@ const SECRET_USE = String.raw`\$\{?${SECRET_VAR}`;
 const SINK = "cat|tac|tee|curl|wget|nc|ncat|netcat|socat|telnet|base64|xxd|hexdump|head|tail|less|strings|openssl";
 // $@ $* $1 ${...} $(...) `...`, bounded so no input makes them slow.
 const EXPANSION = /\$[@*\d]|\$\{[^{}]{0,200}\}|\$\(\([^()]{0,200}\)\)|\$\[[^\]]{0,200}\]|\$\([^()]{0,200}\)|`[^`]{0,200}`/g;
-const stripExpansions = (s) => { for (let i = 0; i < 5; i++) { const t = s.replace(EXPANSION, ""); if (t === s) break; s = t; } return s; };
+export const stripExpansions = (s) => { for (let i = 0; i < 5; i++) { const t = s.replace(EXPANSION, ""); if (t === s) break; s = t; } return s; };
 const VC_RE = new RegExp(VC_WORD);
 // Harmless only when it is the whole segment: vercel --version, -v, help, whoami.
 const vcSafe = (cmd) => { const segs = cmd.split(/&&|\|\||[;|&\n]/).filter((s) => VC_RE.test(s)); return segs.length > 0 && segs.every((s) => /^\s*(?:vercel|vc)\s+(?:--version|-v|help|whoami)\s*$/.test(s)); };
@@ -282,6 +282,7 @@ export async function runCli(stdinText, { decideModule, watchdogMs = 6000 } = {}
       w.once("error", (e) => { clearTimeout(timer); resolve(deny(`guard worker failed (${String(e?.message).slice(0, 80)})`)); });
       w.once("exit", () => { clearTimeout(timer); resolve(deny("guard worker ended without an answer")); });
     });
+    if (!["allow", "ask", "deny"].includes(r?.decision)) throw new Error("the decide module returned no valid decision");
     out = r.decision === "allow" ? undefined : r;
     if (r.timedOut) exitCode = 2;
   } catch (e) {
