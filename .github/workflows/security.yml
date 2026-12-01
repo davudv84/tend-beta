@@ -81,6 +81,7 @@ jobs:
       # with fewer tests than its floor. --allow-db-skip: tests that need TEND_TEST_DATABASE_URL may skip HERE only; the postgres job runs
       # every one of those files through the same gate with the URL set and no such allowance.
       - name: npm test (through the test gate)
+        timeout-minutes: 20 # [8 min 47 s in green run #78]
         run: node scripts/ci/test-gate.mjs --allow-db-skip
       - name: Negative controls for roles and two-step sign-in (each removed check must be caught)
         run: node redteam/mutation-controls.mjs --only=M-19,M-20,M-21,M-22
@@ -108,15 +109,21 @@ jobs:
       - run: npm ci --no-audit --no-fund
       # Every test file that needs TEND_TEST_DATABASE_URL (found, not listed, so a new one cannot be forgotten), through the test gate: no skip
       # of any kind is allowed here, and fewer than 44 tests fails.
+      # Time limits (step durations of green run #78 in brackets; every step here has one, so a hang fails in that step, not at 45 minutes):
+      # the whole run takes 16-21 s and its slowest test 4 s; a test, or a file whose process never exits (run #98), is stopped after 2 minutes
+      # and fails the gate by name.
       - name: PostgreSQL integration tests (replay, races, revocation, audit atomicity, agent cap, row-level security, two tenants)
+        timeout-minutes: 5
         env:
           TEND_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
-        run: node scripts/ci/test-gate.mjs --files "$(grep -l TEND_TEST_DATABASE_URL src/server/*.test.ts | tr '\n' ' ')" --min 44
+        run: node scripts/ci/test-gate.mjs --files "$(grep -l TEND_TEST_DATABASE_URL src/server/*.test.ts | tr '\n' ' ')" --min 44 --test-timeout 120000
       - name: Negative controls for the database layer (context freshness, search_path pinning must be caught when removed)
+        timeout-minutes: 8 # [96 s]
         env:
           TEND_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
         run: node redteam/mutation-controls.mjs --only=M-16,M-17,M-18,M-23
       - name: Operations drills (backup and restore with audit-checkpoint verification, context-key rotation)
+        timeout-minutes: 5 # [2 s]
         env:
           DRILL_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
         run: |
@@ -132,8 +139,10 @@ jobs:
           node --no-warnings scripts/ops/backup-restore-drill.mjs
           node --no-warnings scripts/ops/context-key-rotation-drill.mjs
       - name: Production build
+        timeout-minutes: 10 # [31 s]
         run: npm run build
       - name: End-to-end suites and tenant matrix on PostgreSQL with row-level security on (production default)
+        timeout-minutes: 25 # [9 min]
         env:
           TEND_E2E_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
         run: |
@@ -149,6 +158,7 @@ jobs:
           node --no-warnings redteam/live/rbac-matrix.mjs
           node --no-warnings scripts/alerts-e2e.mjs
       - name: Two-step sign-in and the Content-Security-Policy in a real browser (Chromium)
+        timeout-minutes: 10 # [69 s]
         env:
           TEND_E2E_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
         run: |
@@ -157,6 +167,7 @@ jobs:
           node --no-warnings scripts/mfa-e2e.mjs
           node --no-warnings redteam/live/csp-browser.mjs
       - name: Defence in depth - with a route's workspace check removed, row-level security must still hold the tenant matrix
+        timeout-minutes: 8 # [67 s]
         env:
           TEND_E2E_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
         run: node redteam/mutation-controls.mjs --routes
