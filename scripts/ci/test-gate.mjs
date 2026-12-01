@@ -99,7 +99,7 @@ if (Object.values(counts).some(Number.isNaN)) problems.push("could not read the 
 if (counts.fail > 0) problems.push(`${counts.fail} failed`);
 if (counts.cancelled > 0) problems.push(`${counts.cancelled} cancelled`);
 for (const t of timedOut) problems.push(`timed out after ${timeout ?? "the runner's limit"} ms: "${t}"`);
-for (const k of killed) problems.push(`stopped by the watchdog: timed out after ${timeout} ms: "${k}"`);
+for (const k of killed) problems.push(`stopped by the watchdog after ${Number(timeout) + GRACE_MS} ms without output (--test-timeout ${timeout} + ${GRACE_MS} grace): "${k}"`);
 if (stalled) problems.push(`no test output for ${Number(timeout) + GRACE_MS} ms: the gate stopped the run (last test reported: "${last || "none"}")`);
 if (counts.todo > 0) problems.push(`${counts.todo} marked todo`);
 if (counts.tests < minTests) problems.push(`only ${counts.tests} tests ran; at least ${minTests} are expected (${files ? "--min" : "ci/test-policy.json"})`);
