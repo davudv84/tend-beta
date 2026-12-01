@@ -28,13 +28,19 @@ test("BP-1 every required check is a real workflow job, reported by GitHub Actio
 
 test("BP-2 security-gate waits for every other job in security.yml, runs even when one was cancelled or skipped, and passes only on success", () => {
   const wf = read(".github/workflows/security.yml");
-  const jobs = [...wf.slice(wf.indexOf("\njobs:\n")).matchAll(/^ {2}([\w-]+):\s*(#.*)?$/gm)].map((m) => m[1]);
+  // job ids, bare or quoted (GitHub allows letters, digits, - and _)
+  const jobs = [...wf.slice(wf.indexOf("\njobs:\n")).matchAll(/^ {2}(['"]?)([\w-]+)\1:\s*(#.*)?$/gm)].map((m) => m[2]);
   const gate = /^ {2}security-gate:\n((?: {4}.*\n|\s*\n)*)/m.exec(wf)?.[1] ?? "";
   const needs = /^ {4}needs: \[(.*)\]$/m.exec(gate)?.[1].split(",").map((s) => s.trim()) ?? [];
   assert.deepEqual(needs.sort(), jobs.filter((j) => j !== "security-gate").sort(), "a job missing from needs would not hold the gate");
-  assert.match(gate, /^ {4}if: always\(\)$/m, "a failed or cancelled job still produces a failing gate, never a skipped one");
-  // The one step, exactly: an `if:` on it would skip it (a job of skipped steps is green), and any edit to the script could make it pass all.
-  assert.equal(gate.slice(gate.indexOf("    steps:\n")).trimEnd(), [
+  // The whole job, exactly: if: always() so a failed or cancelled job gives a failing gate, never a skipped one; one step with no if: (a job
+  // of skipped steps is green); no job-level env, shell or defaults that could change what the script does; and the script itself.
+  assert.equal(gate.trimEnd(), [
+    "    name: security-gate",
+    "    if: always()",
+    "    needs: [static, test, postgres, enforcement]",
+    "    runs-on: ubuntu-latest",
+    "    timeout-minutes: 5",
     "    steps:",
     "      - name: every security job passed",
     "        env:",
@@ -45,6 +51,9 @@ test("BP-2 security-gate waits for every other job in security.yml, runs even wh
     '            const bad = Object.entries(r).filter(([, v]) => v.result !== "success");',
     '            for (const [k, v] of Object.entries(r)) console.log(`${v.result === "success" ? "ok  " : "FAIL"} ${k}: ${v.result}`);',
     "            if (bad.length) process.exit(1);'",
-  ].join("\n"), "security-gate has exactly one step, with no if:, running exactly this check");
+  ].join("\n"), "the security-gate job, exactly");
+  // what the job inherits from the workflow: no defaults (a run shell of `true {0}` makes every step a no-op), and only this env
+  assert.doesNotMatch(wf, /^\s*['"]?defaults['"]?\s*:/m, "no defaults: at any level");
+  assert.equal(/^env:\n((?: {2}.*\n)*)/m.exec(wf)?.[1], '  CI: "true"\n  NEXT_TELEMETRY_DISABLED: "1"\n', "workflow env (e.g. no NODE_OPTIONS)");
   assert.doesNotMatch(wf, /^\s*continue-on-error:/m);
 });
