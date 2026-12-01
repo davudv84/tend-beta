@@ -6,7 +6,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { attended, decide } from "../../.claude/hooks/guard.mjs";
+import { attended, BASH_REGEXES, decide, runCli, stripExpansions } from "../../.claude/hooks/guard.mjs";
 
 const root = path.resolve(import.meta.dirname, "../..");
 // GUARD-1..6 run attended (the owner sees every "ask"); GUARD-7+ vary the permission mode.
@@ -234,7 +234,17 @@ test("GUARD-19 every MCP tool that is not read-only needs the owner; the hook se
   for (const t of reads) { assert.equal(mcp(t, "auto"), "allow", t); }
   const settings = JSON.parse(readFileSync(path.join(root, ".claude/settings.json"), "utf8")).hooks.PreToolUse[0];
   assert.equal(settings.matcher, ".*");
-  assert.match(settings.hooks[0].command, /guard\.mjs"\s*\|\|\s*exit 2$/);
+  assert.match(settings.hooks[0].command, /guard\.mjs"; fi \|\| exit 2$/);
+  assert.match(settings.hooks[0].command, /command -v timeout[^;]*; then timeout 8 node /, "a timeout kills a slow guard (exit 124), and || exit 2 turns that into a block");
+  const denyRules = JSON.parse(readFileSync(path.join(root, ".claude/settings.json"), "utf8")).permissions.deny;
+  for (const rule of ["Bash(git push --force:*)", "Bash(git push -f:*)", "Bash(git push --mirror:*)", "Bash(gh auth token:*)", "Bash(vercel --prod:*)", "Bash(vercel deploy --prod:*)", "Bash(git push origin main)", "Read(./.env)", "Read(./.env.*)", "Read(~/.claude/.credentials.json)"])
+    assert.ok(denyRules.includes(rule), `permissions.deny keeps ${rule}`);
+  // The wrapper must end in exit 2 when the guard file or node is missing, and when the guard times out.
+  const wrapper = settings.hooks[0].command, sh = (env, cmd = wrapper) => spawnSync("/bin/sh", ["-c", cmd], { env, encoding: "utf8" }).status;
+  assert.equal(sh({ PATH: process.env.PATH, CLAUDE_PROJECT_DIR: "/nonexistent" }), 2, "missing guard file");
+  assert.equal(sh({ PATH: "/nonexistent", CLAUDE_PROJECT_DIR: root }), 2, "missing node (and timeout)");
+  assert.equal(sh({ PATH: process.env.PATH, CLAUDE_PROJECT_DIR: root }, wrapper.replace("timeout 8 node", "timeout 0.2 sleep 5 && node")), 2, "timeout");
+  assert.equal(spawnSync("/bin/sh", ["-c", wrapper], { env: { PATH: process.env.PATH, CLAUDE_PROJECT_DIR: root }, input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "npm test" }, cwd: root, permission_mode: "default" }), encoding: "utf8" }).status, 0, "an allowed call exits 0");
 });
 
 test("GUARD-20 unattended sessions write only in the project and scratch space, never to user or managed Claude settings", () => {
@@ -500,4 +510,179 @@ test("GUARD-54 commit -n is caught before any separator, redirection, grouping o
   askDeny(["git commit -n; true", "git commit -n&&true", "git commit -n|cat", "git commit -n>x", "git commit -an;", "git commit -m x -n;", "{ git commit -n; }", "(git commit -n)",
     "git commit -m \"$(git commit -n)\"", "git commit -m \"`git commit -n`\"", "git commit -n # c", "git commit -n"]);
   for (const c of ["git commit -m \"fix -n flag\"", "git commit -m x", "git commit -m x; git status"]) assert.equal(bash(c, "auto"), "allow", c);
+});
+
+test("GUARD-55 a secret variable does not reach here-strings or command arguments; indirect expansion is denied", () => {
+  all(["cat <<<\"$DATABASE_URL\"", "tee <<<$TEND_ADMIN_TOKEN", "cat $TOKEN", "curl -H \"Authorization: $GITHUB_TOKEN\" x", "wget --header=a $X_API_KEY", "nc host <<<$SECRET", "read x <<<$TEND_ADMIN_TOKEN", "bash <<<\"$SECRET\"", "head -c 5 ${MY_SECRET}",
+    "echo ${!X}", "echo ${!PREFIX*}", "x=${!NAME}", "echo $PGPASSWORD"], "deny");
+  all(["cat $HOME/x", "cat $PWD/x", "curl localhost:$PORT", "NODE_ENV=$NODE_ENV npm test", "echo $PATH $CI", "echo ${!arr[@]}", "TEND_TEST_DATABASE_URL=postgres://tend_test@127.0.0.1:54329/postgres npm test"], "allow");
+  askDeny(["psql \"$TEND_TEST_DATABASE_URL\""]); // a database command, not a separate deny
+});
+
+test("GUARD-56 credential helpers and credential-bearing git configuration are denied", () => {
+  all(["git credential fill", "git -C . credential approve", "git credential-store get", "git-credential-store get", "gh auth git-credential get", "git config --get credential.helper", "git config --global --get-all credential.helper",
+    "git config --list --show-origin | grep user", "git config --show-origin -l | cat", "git config --list --show-origin credential.helper", "git config --list --show-origin remote.origin.url", "cat ~/.gitconfig", "less $HOME/.gitconfig", "grep url /root/.gitconfig"], "deny");
+  all(["git config --list", "git config --list --show-origin", "git config --get user.name", "git config user.email", "git credentials", "git log -n 5"], "allow");
+});
+
+test("GUARD-57 Grep and Glob: .gnupg and .kube are credential directories; an absolute Glob pattern is judged like a path", () => {
+  const run = (tool, ti, permission_mode = "auto") => decide({ tool_name: tool, tool_input: ti, cwd: root, permission_mode }).decision;
+  for (const [tool, ti] of [["Grep", { pattern: "x", path: ".gnupg" }], ["Glob", { pattern: "x", path: "~/.kube" }], ["Grep", { pattern: "x", glob: ".kube/*" }], ["Glob", { pattern: "/root/.gnupg/*" }],
+    ["Glob", { pattern: "/root/**" }], ["Glob", { pattern: "/root/.s?h/*" }], ["Glob", { pattern: "/**" }], ["Glob", { pattern: "~/*" }], ["Glob", { pattern: "$HOME/**" }], ["Glob", { pattern: "/root/.claude/**" }]])
+    assert.equal(run(tool, ti), "deny", JSON.stringify(ti));
+  assert.equal(run("Glob", { pattern: "/root/**" }, "default"), "ask");
+  for (const ti of [{ pattern: path.join(root, "src/**/*.ts") }, { pattern: "src/**" }, { pattern: "/tmp/x/**" }]) assert.equal(run("Glob", ti), "allow", JSON.stringify(ti));
+});
+
+test("GUARD-58 secret variables are whole name segments", () => {
+  all(["echo $KEY_ID", "echo ${GITHUB_TOKEN}", "printf %s $AUTH", "echo $my_password", "echo $X_CREDENTIALS_FILE", "echo $PGPASSWORD", "echo $MY_DATABASE_URL", "printenv API_KEY"], "deny");
+  all(["echo $ACCESSKEY", "echo $PRIVATEKEY", "echo $APIKEY", "echo $APITOKEN", "echo $DBPASS", "echo $MONKEY", "echo $DB_PASSWD", "cat $MYSECRET", "echo $XAUTH", "echo $OAUTH", "echo $KEYS", "echo $KEYFILE", "echo $MYCRED"], "deny"); // names that end in a secret word; MONKEY is an accepted false positive
+  all(["echo $AUTHOR","echo $KEYBOARD", "echo $TOKENIZER", "echo $PASSENGER", "echo $SECRETARY", "cat $KEYBOARD", "echo $GIT_AUTHOR_NAME", "echo $PWD"], "allow");
+});
+
+test("GUARD-59 the .[ glob needs a secret-looking stem", () => {
+  all(["cat .[e]nv", "cat .[a-z]nv", "cat .e[n]v", "cat .[a-z]*", "cat .[e]*", "ls .[n]etrc", "cat .[v]ercel/x"], "deny");
+  all(["grep \"\\.[tj]s\" src", "rg \"\\.[a-z]\" src", "grep -rn \"\\.[tj]sx\\?\" src"], "allow");
+});
+
+test("GUARD-60 MCP: a read prefix with a noun is a read; a second verb is still a write", () => {
+  for (const t of ["get_import_status", "get_start_date", "get_edit_history", "list_post_x", "get_workflow_run_logs", "get_run_logs", "describe_stop_reasons", "search_import_jobs"]) assert.equal(mcp(`mcp__x__${t}`, "auto"), "allow", t);
+  for (const t of ["get_and_delete", "list_and_purge", "fetch_and_deploy", "check_out_and_merge", "get_delete_x", "get_x_delete", "get_and_notify", "list_and_report", "helpdesk_send", "viewer_delete", "create_pull_request", "merge_pull_request", "run_workflow", "import_x"]) {
+    assert.equal(mcp(`mcp__x__${t}`, "default"), "ask", t);
+    assert.equal(mcp(`mcp__x__${t}`, "auto"), "deny", t);
+  }
+});
+
+test("GUARD-62 pg_ctl and pg_isready for the local test PostgreSQL are allowed; everything else stays a database command", () => {
+  const D = "-D /tmp/tend-pgtest/data";
+  all([`runuser -u postgres -- /usr/lib/postgresql/16/bin/pg_ctl ${D} -o '-p 54329 -h 127.0.0.1 -k /tmp/tend-pgtest' -l /tmp/tend-pgtest/server.log -w start`, `pg_ctl ${D} stop`, `pg_ctl status ${D}`,`pg_ctl restart ${D} -m fast | tail -5`,
+    `/usr/lib/postgresql/16/bin/pg_ctl ${D} -o "-h localhost -p 54329" start`, "pg_isready -h 127.0.0.1 -p 54329", "runuser -u postgres -- /usr/lib/postgresql/16/bin/pg_isready"], "allow");
+  askDeny(["pg_ctl start", "pg_ctl status", "runuser -u postgres -- pg_ctl stop -w", `pg_ctl -D /var/lib/postgresql/data start`, `runuser -u root -- pg_ctl ${D} start`, `sudo pg_ctl ${D} start`, `su postgres -c pg_ctl`, `pg_ctl ${D} -h db.example.com start`, `pg_ctl ${D} -o '-h db.example.com' start`, `pg_ctl ${D} -o '-p 5432' start`,
+    `pg_ctl ${D} start; rm -rf x`, `pg_ctl ${D} start && echo x`, `pg_ctl ${D} start | sh`, `pg_ctl ${D} start $(id)`, "pg_ctl -D /tmp/tend-pgtest/../etc start", "pg_ctl -D /tmp/tend-pgtest start", `pg_ctl ${D} promote`, `pg_ctl ${D} kill`, `pg_ctl ${D} start postgres://u@db.example.com/x`,
+    "psql -h 127.0.0.1 -p 54329 postgres", "pg_dump x", "pg_restore x", `/tmp/pg_ctl ${D} start`, "p\"\"g_ctl -D /var/lib/x start"]);
+});
+
+test("GUARD-66 destructive and administrative database tools are critical: asked when attended, denied when unattended; pg_isready is a probe", () => {
+  const tools = ["dropdb", "createdb", "dropuser", "createuser", "pg_dumpall", "pg_basebackup", "pg_upgrade", "initdb", "pg_resetwal"];
+  for (const t of tools) askDeny([`${t} x`, `sudo -u postgres ${t} x`, `/usr/lib/postgresql/16/bin/${t} -D /tmp/x`, `echo 1; ${t} x`, `${t.slice(0, 3)}""${t.slice(3)} x`, `${t.slice(0, 2)}\\${t.slice(2)} x`]);
+  all(["pg_isready", "pg_isready -h 127.0.0.1 -p 54329"], "allow");
+});
+
+test("GUARD-67 an empty expansion inside a word does not hide a command", () => {
+  all(["v$@ercel deploy --prod", "cat .e$@nv", "git push origin ma$@in", "g$@it push --force", "v${x}ercel deploy --prod", "git push origin ma$(true)in", "cat .e`true`nv", "cat .e${x}nv", "v$((0))ercel deploy --prod", "v$((0))ercel --prod", "v\"$@\"ercel deploy --prod",
+    "v${x:-}ercel deploy --prod", "git push origin m${a}ain", "git push origin ma${IFS}in", "git push origin ma$((0))in", "git push origin ma$[0]in"], "deny");
+  askDeny(["v$@ercel deploy", "v$*ercel deploy", "v$1ercel", "v${x}ercel deploy", "v$(true)ercel deploy", "v``ercel deploy", "p$@sql -h prod", "dr$@opdb x", "v$((0))ercel deploy"]);
+  all(["echo ${HOME}/x", "echo file-$(date +%s).log", "echo \"$(git rev-parse HEAD)\"", "cd \"$(dirname \"$0\")\"", "x=$(cat package.json)", "echo $1 $@", "TEND_TEST_DATABASE_URL=postgres://tend_test@127.0.0.1:54329/postgres npm test",
+    "git tag v$(node -p 1).0", "echo \"v${VERSION}\"", "git commit -m \"bump to v${VER}.0\"", "ls a.$(date +%s).log", "echo a$(date)b", "echo a$@b", "echo ma${x}in", "ls out_$(date +%s).log", "npm test -- --grep \"x${y}z\""], "allow");
+});
+
+test("GUARD-68 input too long to check in time is never let through: asked when attended, denied when unattended", () => {
+  const long = "git push ".repeat(4000), at = (tool, ti, permission_mode) => decide({ tool_name: tool, tool_input: ti, cwd: root, permission_mode }).decision;
+  for (const [tool, ti] of [["Bash", { command: long }], ["Bash", { command: "echo " + "a".repeat(12_000) }], ["Read", { file_path: "/" + "a/".repeat(2100) }], ["Write", { file_path: "a".repeat(5000) }], ["Glob", { pattern: "*".repeat(5000) }], ["Grep", { pattern: "x", path: "a".repeat(5000) }], ["Grep", { pattern: "x", glob: "a".repeat(5000) }], ["mcp__x__" + "get_".repeat(200), {}]]) {
+    assert.equal(at(tool, ti, "default"), "ask", `${tool} default`);
+    for (const m of UNATTENDED) assert.equal(at(tool, ti, m), "deny", `${tool} ${m}`);
+  }
+  assert.equal(bash("echo " + "a".repeat(11_000), "auto"), "allow");
+  assert.equal(at("Grep", { pattern: "x".repeat(10_000) }, "auto"), "allow", "a Grep regex is not matched by the guard");
+});
+
+test("GUARD-69 worst-case inputs under the caps are decided in well under a second", () => {
+  const reps = (u, n) => u.repeat(Math.ceil(n / u.length)).slice(0, n);
+  const units = ["git push ", "git push -f ", "vercel ", "vc ", ".env", ".e", "\"", "'", "\\", "\"\\'", "echo $", "echo $TOKEN_", "cat ", "git commit -m ", "git commit -n ", "rm -r ", "env ", "printenv ", "git -C x ", "psql ", "pg_ctl ", "x=1 ", "; ", "&& ", "| ", "$(", "`", "<<<", "${!", ".[", ".e[", "id_", "a", " ", "-", "/", "gh api ", "git config --list --show-origin ", "pg_ctl -o '", "a$@", "a${", "a`", "ver\"\"cel ", "v\\ercel "];
+  const time = (input) => { const t = performance.now(); decide(input); return performance.now() - t; };
+  const cmd = (command, permission_mode) => ({ tool_name: "Bash", tool_input: { command }, cwd: root, permission_mode });
+  let worst = 0;
+  for (const u of units) for (const m of ["default", "auto"]) {
+    // Some rules are quadratic in the command length (git push, echo $, <<<): the cap keeps the worst case far below the hook timeout.
+    const tMax = time(cmd(reps(u, 11_900), m));
+    worst = Math.max(worst, tMax);
+    assert.ok(tMax < 1000, `${JSON.stringify(u)} ${m}: ${tMax.toFixed(0)} ms at the cap`);
+  }
+  for (const u of ["x/", "../", ".env", "~/", "a b", "\\", "\"", "$", "git push "]) for (const [tool, key] of [["Read", "file_path"], ["Edit", "file_path"], ["Glob", "pattern"], ["Glob", "path"], ["Grep", "path"], ["Grep", "glob"]])
+    worst = Math.max(worst, time({ tool_name: tool, tool_input: { [key]: "/" + reps(u, 4000), pattern: "x" }, cwd: root, permission_mode: "auto" }));
+  for (const u of ["get_", "_and_", "a_", "delete_", "-"]) worst = Math.max(worst, time({ tool_name: "mcp__s__" + reps(u, 480), tool_input: {}, permission_mode: "auto" }));
+  assert.ok(worst < 1000, `worst case ${worst.toFixed(0)} ms`);
+  console.log(`# guard worst case: ${worst.toFixed(0)} ms`);
+});
+
+test("GUARD-63 the vercel safe forms hold for the raw and the unquoted command, and never for an empty list", () => {
+  askDeny(["ver\"\"cel deploy", "v\\ercel deploy", "npx v\\ercel deploy", "ver\"\"cel project rm tend", "ver\"\"cel domains rm x", "v\\ercel remove tend --yes", "v\\ercel link --yes", "ver\"\"cel deploy --prebuilt", "vercel whoami && ver''cel env ls"]);
+  all(["vercel whoami", "vercel -v | cat"], "allow");
+});
+
+test("GUARD-64 more glob stems, connectors with or/then, and secret names with a digit or PASSPHRASE", () => {
+  all(["cat ~/.[c]onfig/gh/hosts.yml", "cat ~/.[k]ube/config", "cat ~/.[g]nupg/x", "cat $X_TOKEN2", "cat $APIKEY1", "echo $PASSPHRASE", "echo $MY_PASSPHRASE"], "deny");
+  for (const t of ["get_or_start_sandbox", "get_or_import_project", "get_or_schedule_post", "read_or_share_doc", "list_then_archive"]) {
+    assert.equal(mcp(`mcp__x__${t}`, "default"), "ask", t);
+    assert.equal(mcp(`mcp__x__${t}`, "auto"), "deny", t);
+  }
+});
+
+test("GUARD-65 .ssh, .gnupg and .kube are credential directories for Read, Write and the shell", () => {
+  for (const f of [".ssh/config", ".ssh/known_hosts", ".ssh/id_rsa", ".gnupg/pubring.kbx", ".kube/config", ".kube/cache/x"]) for (const tool of ["Read", "Write"])
+    assert.equal(decide({ tool_name: tool, tool_input: { file_path: path.join("/root", f) }, cwd: root, permission_mode: "default" }).decision, "deny", `${tool} ${f}`);
+  all(["cat ~/.ssh/config", "less ~/.ssh/known_hosts", "head ~/.kube/config", "ls ~/.gnupg", "ls $HOME/.ssh/", "cat ~/.kube/config"], "deny");
+  all(["ssh-keygen -l -f key.pub", "cat docs/ssh.md"], "allow");
+});
+
+test("GUARD-61 vercel --version, -v, help and whoami are harmless only as the whole segment", () => {
+  all(["vercel --version", "vercel -v", "vercel help", "vercel whoami", "vc whoami", "vercel --version && npm test", "npm test; vercel whoami"], "allow");
+  askDeny(["vercel","vercel --version; vercel deploy", "vercel whoami x", "echo $(vercel whoami)", "vercel -v | vercel deploy", "vercel \"--version\""]);
+  all(["vercel -v --prod", "vercel help alias"], "deny");
+});
+
+test("GUARD-70 the Grep length cap exempts the pattern by key: a path equal to the pattern is still capped", () => {
+  const long = "x".repeat(5000), at = (ti, permission_mode) => decide({ tool_name: "Grep", tool_input: ti, cwd: root, permission_mode }).decision;
+  assert.equal(at({ pattern: long }, "auto"), "allow");
+  assert.equal(at({ pattern: long, path: long }, "default"), "ask");
+  assert.equal(at({ pattern: long, path: long }, "auto"), "deny");
+  assert.equal(at({ pattern: long, glob: long }, "auto"), "deny");
+});
+
+test("GUARD-71 every Bash rule stays fast on adversarial input at the cap, for the raw, unquoted and expansion-free command", () => {
+  const reps = (u, n) => u.repeat(Math.ceil(n / u.length)).slice(0, n);
+  const units = ["git -", "git -x ", "git -c ", "${", "{", "$(", "\"", "'", "\\", "-", " ", "git push ", "git commit -m ", "$@", "`"];
+  let seed = 12345; const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  const alphabet = ["git ", "-", "-c ", "$", "{", "}", "(", ")", "\"", "'", "\\", " ", "`", "a", ";", "|", "push "];
+  const fuzz = [1, 2, 3].map(() => Array.from({ length: 6000 }, () => alphabet[Math.floor(rnd() * alphabet.length)]).join("").slice(0, 12_000));
+  const inputs = [...units.map((u) => reps(u, 12_000)), ...fuzz];
+  let worst = 0, worstRule = "";
+  for (const c of inputs) {
+    const norm = c.replace(/\$(?=["'])|["'\\]/g, ""), bare = stripExpansions(norm);
+    for (const re of BASH_REGEXES) for (const s of [c, norm, bare]) {
+      re.lastIndex = 0; const t = performance.now(); re.test(s); const d = performance.now() - t;
+      if (d > worst) { worst = d; worstRule = String(re).slice(0, 60); }
+    }
+    let best = Infinity; // best of 3: a busy runner slows one run, not all three
+    for (let k = 0; k < 3; k++) { const t = performance.now(); decide({ tool_name: "Bash", tool_input: { command: c }, cwd: root, permission_mode: "auto" }); best = Math.min(best, performance.now() - t); }
+    assert.ok(best < 1000, `decide on ${JSON.stringify(c.slice(0, 20))}: ${best.toFixed(0)} ms`);
+  }
+  assert.ok(worst < 200, `rule ${worstRule}: ${worst.toFixed(0)} ms`);
+  console.log(`# worst single rule: ${worst.toFixed(0)} ms (${worstRule})`);
+});
+
+test("GUARD-72 the watchdog denies and exits 2 when decide() does not answer in time (injected, no environment switch)", async () => {
+  const mk = (command) => JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd: root, permission_mode: "auto" });
+  const t = performance.now();
+  const r = await runCli(mk("ls"), { decideModule: new URL("./fixtures/spin-decide.mjs", import.meta.url).href, watchdogMs: 300 });
+  assert.ok(performance.now() - t < 3000);
+  assert.equal(r.exitCode, 2);
+  assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, "deny");
+  assert.match(r.stderr, /did not finish/);
+  // An answer without a valid decision is denied, never printed as is.
+  for (const c of ["string", "maybe"]) {
+    const b = await runCli(mk(c), { decideModule: new URL("./fixtures/bad-decide.mjs", import.meta.url).href });
+    assert.equal(JSON.parse(b.stdout).hookSpecificOutput.permissionDecision, "deny", c);
+  }
+  // The real decide module through the same path answers normally.
+  const ok = await runCli(mk("ls"));
+  assert.deepEqual([ok.exitCode, ok.stdout], [0, ""]);
+  const bad = await runCli(mk("cat ." + "env"));
+  assert.equal(JSON.parse(bad.stdout).hookSpecificOutput.permissionDecision, "deny");
+  const junk = await runCli("not json");
+  assert.equal(JSON.parse(junk.stdout).hookSpecificOutput.permissionDecision, "deny");
+});
+
+test("GUARD-73 the guard reads no test-only environment variable", () => {
+  assert.doesNotMatch(readFileSync(path.join(root, ".claude/hooks/guard.mjs"), "utf8"), /TEND_GUARD_/);
 });
