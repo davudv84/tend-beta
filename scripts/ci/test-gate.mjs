@@ -10,7 +10,8 @@
 //                        PostgreSQL job runs every one of those files through this gate with the URL set and no such allowance
 //   --files "<paths>"    run these test files instead of the npm test list (the PostgreSQL job), with --min <n> as the floor
 //   --test-timeout <ms>  passed to the runner: a test (with process isolation, also a test file whose process never exits) that runs longer is
-//                        stopped and fails the gate by name, instead of hanging until the job's timeout
+//                        stopped and fails the gate by name, instead of hanging until the job's timeout. The gate's watchdog (below) only
+//                        sees silence: a test that prints output forever is not stopped by it; the step's timeout-minutes is the backstop
 // Exit 0 only when all of that holds. Used by .github/workflows/security.yml; runs locally the same way:  npm run test:gate
 import { spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -48,6 +49,7 @@ if (files && !files.trim()) { console.error("test-gate: --files was given an emp
 // let a file with a leaked handle pass.
 const GRACE_MS = 10_000;
 let tap = "", code = 0, stalled = false;
+const killed = [];
 if (arg("--tap")) tap = readFileSync(arg("--tap"), "utf8");
 else {
   // detached: its own process group, so the runner, the test files and anything they started can be killed together
@@ -64,7 +66,11 @@ else {
       stalled = true;
       // the shell may have exec'd the runner (child.pid is node) or not (the runner is its child)
       const runner = /node/.test(ps(["-o", "comm=", "-p", String(child.pid)])) ? child.pid : childrenOf(child.pid)[0];
-      for (const p of runner ? childrenOf(runner) : []) try { process.kill(p, "SIGKILL"); } catch { /* already gone */ }
+      // named here too: the runner does not always report a killed file (Node 24, when its test was already cancelled)
+      for (const p of runner ? childrenOf(runner) : []) {
+        killed.push(ps(["-o", "args=", "-p", String(p)]).trim() || `process ${p}`);
+        try { process.kill(p, "SIGKILL"); } catch { /* already gone */ }
+      }
       setTimeout(killGroup, GRACE_MS).unref(); // the runner did not finish its report either
     }, Number(timeout) + GRACE_MS);
   };
@@ -93,6 +99,7 @@ if (Object.values(counts).some(Number.isNaN)) problems.push("could not read the 
 if (counts.fail > 0) problems.push(`${counts.fail} failed`);
 if (counts.cancelled > 0) problems.push(`${counts.cancelled} cancelled`);
 for (const t of timedOut) problems.push(`timed out after ${timeout ?? "the runner's limit"} ms: "${t}"`);
+for (const k of killed) problems.push(`stopped by the watchdog: timed out after ${timeout} ms: "${k}"`);
 if (stalled) problems.push(`no test output for ${Number(timeout) + GRACE_MS} ms: the gate stopped the run (last test reported: "${last || "none"}")`);
 if (counts.todo > 0) problems.push(`${counts.todo} marked todo`);
 if (counts.tests < minTests) problems.push(`only ${counts.tests} tests ran; at least ${minTests} are expected (${files ? "--min" : "ci/test-policy.json"})`);
