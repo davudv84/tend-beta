@@ -47,7 +47,9 @@ test("test gate: a test that never resolves, or a test file that never exits, fa
     const started = Date.now();
     const r = gateRun([f, "--min", "1", "--test-timeout", "500"]);
     assert.equal(r.status, 1, `${path.basename(f)}: the gate fails (status ${r.status}, signal ${r.signal})`);
-    assert.match(r.stderr, /timed out after 500 ms: ".*(hang|leak)/, `${path.basename(f)}: the stopped test is named`);
+    // named by the runner's own timeout (Node 22) or by the gate's watchdog (Node 24)
+    assert.match(r.stderr, /(timed out after 500 ms|stopped by the watchdog after 10500 ms without output \(--test-timeout 500 \+ 10000 grace\)): ".*(hang|leak)/,
+      `${path.basename(f)}: the stopped test is named`);
     assert.ok(Date.now() - started < 20_000, "and it stops near the timeout, not at the job's");
     assert.equal(left(), "", "and leaves no test process running");
   }

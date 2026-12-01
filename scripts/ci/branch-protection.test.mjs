@@ -1,23 +1,36 @@
 // docs/branch-protection-main.json (applied to main by the owner) must require exactly the checks the workflows produce, bound to the GitHub
-// Actions app, and keep the protections that stop direct, forced or admin pushes.
+// Actions app, and keep the protections that stop direct, forced or admin pushes. The workflows are parsed as YAML, not matched as text.
+// A tripwire against careless workflow edits: whoever can edit security.yml in a pull request can edit this test too; review and the ruleset
+// on main are the real control.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import yaml from "js-yaml";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const read = (f) => readFileSync(path.join(root, f), "utf8");
 const ACTIONS_APP = 15368;
+const REQUIRED = { "security-gate": "security.yml", analyze: "codeql.yml", gitleaks: "secret-history.yml" };
+const workflows = Object.fromEntries(readdirSync(path.join(root, ".github/workflows")).filter((f) => /\.ya?ml$/.test(f))
+  .map((f) => [f, yaml.load(read(`.github/workflows/${f}`))]));
 
 test("BP-1 every required check is a real workflow job, reported by GitHub Actions; main cannot be pushed to directly", () => {
   const p = JSON.parse(read("docs/branch-protection-main.json"));
-  const jobs = { "security-gate": ".github/workflows/security.yml", analyze: ".github/workflows/codeql.yml", gitleaks: ".github/workflows/secret-history.yml" };
-  assert.deepEqual(p.required_status_checks.checks.map((c) => c.context).sort(), Object.keys(jobs).sort());
+  assert.deepEqual(p.required_status_checks.checks.map((c) => c.context).sort(), Object.keys(REQUIRED).sort());
   for (const c of p.required_status_checks.checks) {
     assert.equal(c.app_id, ACTIONS_APP, `${c.context}: only GitHub Actions may satisfy it`);
-    const wf = read(jobs[c.context]);
-    assert.match(wf, new RegExp(`^  ${c.context}:\\n(    .*\\n)*?    (name: ${c.context}\\n|runs-on:)`, "m"), `${c.context} is a job in ${jobs[c.context]}`);
-    assert.match(wf, /^  pull_request:/m, `${jobs[c.context]} runs on pull requests, so the check can pass`);
+    const wf = workflows[REQUIRED[c.context]];
+    assert.equal(wf?.jobs?.[c.context]?.name ?? c.context, c.context, `${c.context} is a job in ${REQUIRED[c.context]}, reported under that name`);
+    assert.ok(wf.on && "pull_request" in wf.on, `${REQUIRED[c.context]} runs on pull requests, so the check can pass`);
+  }
+  // No other job in any workflow reports a required check's name (a check run under that name, from GitHub Actions, would satisfy the rule).
+  for (const [file, wf] of Object.entries(workflows)) {
+    for (const [id, job] of Object.entries(wf?.jobs ?? {})) {
+      for (const n of new Set([id, job?.name])) {
+        if (n in REQUIRED) assert.ok(file === REQUIRED[n] && id === n, `${file} job ${id} also reports "${n}"`);
+      }
+    }
   }
   assert.equal(p.required_status_checks.strict, true);
   assert.equal(p.enforce_admins, true);
@@ -27,33 +40,37 @@ test("BP-1 every required check is a real workflow job, reported by GitHub Actio
 });
 
 test("BP-2 security-gate waits for every other job in security.yml, runs even when one was cancelled or skipped, and passes only on success", () => {
-  const wf = read(".github/workflows/security.yml");
-  // job ids, bare or quoted (GitHub allows letters, digits, - and _)
-  const jobs = [...wf.slice(wf.indexOf("\njobs:\n")).matchAll(/^ {2}(['"]?)([\w-]+)\1:\s*(#.*)?$/gm)].map((m) => m[2]);
-  const gate = /^ {2}security-gate:\n((?: {4}.*\n|\s*\n)*)/m.exec(wf)?.[1] ?? "";
-  const needs = /^ {4}needs: \[(.*)\]$/m.exec(gate)?.[1].split(",").map((s) => s.trim()) ?? [];
-  assert.deepEqual(needs.sort(), jobs.filter((j) => j !== "security-gate").sort(), "a job missing from needs would not hold the gate");
+  const wf = workflows["security.yml"];
+  const { "security-gate": gate, ...others } = wf.jobs;
+  // needs is compared as a set: every other job, so none can fail without failing the gate
+  assert.deepEqual([...gate.needs].sort(), Object.keys(others).sort(), "a job missing from needs would not hold the gate");
   // The whole job, exactly: if: always() so a failed or cancelled job gives a failing gate, never a skipped one; one step with no if: (a job
   // of skipped steps is green); no job-level env, shell or defaults that could change what the script does; and the script itself.
-  assert.equal(gate.trimEnd(), [
-    "    name: security-gate",
-    "    if: always()",
-    "    needs: [static, test, postgres, enforcement]",
-    "    runs-on: ubuntu-latest",
-    "    timeout-minutes: 5",
-    "    steps:",
-    "      - name: every security job passed",
-    "        env:",
-    "          RESULTS: ${{ toJSON(needs) }}",
-    "        run: |",
-    "          node -e '",
-    "            const r = JSON.parse(process.env.RESULTS);",
-    '            const bad = Object.entries(r).filter(([, v]) => v.result !== "success");',
-    '            for (const [k, v] of Object.entries(r)) console.log(`${v.result === "success" ? "ok  " : "FAIL"} ${k}: ${v.result}`);',
-    "            if (bad.length) process.exit(1);'",
-  ].join("\n"), "the security-gate job, exactly");
+  assert.deepEqual({ ...gate, needs: [...gate.needs].sort() }, {
+    name: "security-gate",
+    if: "always()",
+    needs: Object.keys(others).sort(),
+    "runs-on": "ubuntu-latest",
+    "timeout-minutes": 5,
+    steps: [{
+      name: "every security job passed",
+      env: { RESULTS: "${{ toJSON(needs) }}" },
+      run: [
+        "node -e '",
+        "  const r = JSON.parse(process.env.RESULTS);",
+        '  const bad = Object.entries(r).filter(([, v]) => v.result !== "success");',
+        '  for (const [k, v] of Object.entries(r)) console.log(`${v.result === "success" ? "ok  " : "FAIL"} ${k}: ${v.result}`);',
+        "  if (bad.length) process.exit(1);'",
+        "",
+      ].join("\n"),
+    }],
+  }, "the security-gate job, exactly");
   // what the job inherits from the workflow: no defaults (a run shell of `true {0}` makes every step a no-op), and only this env
-  assert.doesNotMatch(wf, /^\s*['"]?defaults['"]?\s*:/m, "no defaults: at any level");
-  assert.equal(/^env:\n((?: {2}.*\n)*)/m.exec(wf)?.[1], '  CI: "true"\n  NEXT_TELEMETRY_DISABLED: "1"\n', "workflow env (e.g. no NODE_OPTIONS)");
-  assert.doesNotMatch(wf, /^\s*continue-on-error:/m);
+  assert.ok(!("defaults" in wf), "no workflow-level defaults");
+  assert.deepEqual(wf.env, { CI: "true", NEXT_TELEMETRY_DISABLED: "1" }, "workflow env (e.g. no NODE_OPTIONS)");
+  for (const [id, job] of Object.entries(wf.jobs)) {
+    assert.ok(!("defaults" in job), `${id}: no job-level defaults`);
+    assert.ok(!("continue-on-error" in job), `${id}: no continue-on-error`);
+    for (const s of job.steps ?? []) assert.ok(!("continue-on-error" in s), `${id}: no step with continue-on-error`);
+  }
 });
