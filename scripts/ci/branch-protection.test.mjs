@@ -21,12 +21,15 @@ test("BP-1 every required check is a real workflow job, reported by GitHub Actio
   for (const c of p.required_status_checks.checks) {
     assert.equal(c.app_id, ACTIONS_APP, `${c.context}: only GitHub Actions may satisfy it`);
     const wf = workflows[REQUIRED[c.context]];
-    assert.equal(wf?.jobs?.[c.context]?.name ?? c.context, c.context, `${c.context} is a job in ${REQUIRED[c.context]}, reported under that name`);
+    assert.ok(wf?.jobs?.[c.context], `${REQUIRED[c.context]} has a job with the id ${c.context}`);
+    assert.equal(wf.jobs[c.context].name ?? c.context, c.context, `${c.context} is a job in ${REQUIRED[c.context]}, reported under that name`);
     assert.ok(wf.on && "pull_request" in wf.on, `${REQUIRED[c.context]} runs on pull requests, so the check can pass`);
   }
   // No other job in any workflow reports a required check's name (a check run under that name, from GitHub Actions, would satisfy the rule).
   for (const [file, wf] of Object.entries(workflows)) {
     for (const [id, job] of Object.entries(wf?.jobs ?? {})) {
+      // a name built by an expression (or a matrix) could expand to a required check's name, which a text check cannot see
+      assert.ok(!String(job?.name ?? "").includes("${{"), `${file} job ${id}: no expression in a job name`);
       for (const n of new Set([id, job?.name])) {
         if (n in REQUIRED) assert.ok(file === REQUIRED[n] && id === n, `${file} job ${id} also reports "${n}"`);
       }
