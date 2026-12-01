@@ -649,13 +649,10 @@ test("GUARD-71 every Bash rule stays fast on adversarial input at the cap, for t
   let worst = 0, worstRule = "";
   for (const c of inputs) {
     const norm = c.replace(/\$(?=["'])|["'\\]/g, ""), bare = stripExpansions(norm);
-    let sum = 0; // all rules on one input: a rule family that is slow together (the git prefix) shows here
     for (const re of BASH_REGEXES) for (const s of new Set([c, norm, bare])) {
-      re.lastIndex = 0; const t = performance.now(); re.test(s); const d = performance.now() - t; sum += d;
+      re.lastIndex = 0; const t = performance.now(); re.test(s); const d = performance.now() - t;
       if (d > worst) { worst = d; worstRule = String(re.source ?? re).slice(0, 60); }
     }
-    // about 60 ms locally on the worst input; the quadratic git prefix took 320 ms
-    assert.ok(sum < 150, `all rules on ${JSON.stringify(c.slice(0, 20))}: ${sum.toFixed(0)} ms`);
     let best = Infinity; // best of 3: a busy runner slows one run, not all three
     for (let k = 0; k < 3; k++) { const t = performance.now(); decide({ tool_name: "Bash", tool_input: { command: c }, cwd: root, permission_mode: "auto" }); best = Math.min(best, performance.now() - t); }
     assert.ok(best < 1000, `decide on ${JSON.stringify(c.slice(0, 20))}: ${best.toFixed(0)} ms`);
@@ -683,7 +680,19 @@ test("GUARD-74 the linear git-prefix walk matches exactly what the one-regex for
   assert.equal(bash("echo $(git rev-parse HEAD) && FOO=$(git rev-parse x) git push origin main", "auto"), "deny");
 });
 
-test("GUARD-72the watchdog denies and exits 2 when decide() does not answer in time (injected, no environment switch)", async () => {
+test("GUARD-75 the git rules grow linearly with the command length (a ratio, so it does not depend on the machine)", () => {
+  const rules = BASH_REGEXES.filter((r) => !(r instanceof RegExp) || r.source.startsWith("\\bgit\\s+(")); // the walk objects, or the one-regex form
+  assert.ok(rules.length >= 8);
+  // Fresh text for every run (the rules cache per string); best of 3 batches, the small size repeated so timer noise does not dominate.
+  const run = (unit, len, reps) => { let best = Infinity; for (let b = 0; b < 3; b++) { const t = performance.now(); for (let i = 0; i < reps; i++) { const s = `${b}${i} ` + unit.repeat(Math.ceil(len / unit.length)).slice(0, len); for (const r of rules) r.test(s); } best = Math.min(best, (performance.now() - t) / reps); } return best; };
+  for (const unit of ["git -", "git -x ", "git -c ", "git -git "]) {
+    const small = run(unit, 3000, 40), large = run(unit, 12_000, 5), ratio = large / small;
+    console.log(`# git rules ${JSON.stringify(unit)}: ${small.toFixed(2)} ms at 3000, ${large.toFixed(2)} ms at 12000, ratio ${ratio.toFixed(1)}`);
+    assert.ok(ratio < 8, `${JSON.stringify(unit)}: 4x the input took ${ratio.toFixed(1)}x the time (linear is about 4, quadratic about 16)`);
+  }
+});
+
+test("GUARD-72 the watchdog denies and exits 2 when decide() does not answer in time (injected, no environment switch)", async () => {
   const mk = (command) => JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd: root, permission_mode: "auto" });
   const t = performance.now();
   const r = await runCli(mk("ls"), { decideModule: new URL("./fixtures/spin-decide.mjs", import.meta.url).href, watchdogMs: 300 });
