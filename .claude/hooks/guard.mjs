@@ -100,8 +100,34 @@ function farOutside(p, cwd) {
   return PROTECTED.some((d) => inside(p, d)) || !roots(process.env.CLAUDE_PROJECT_DIR || cwd).concat(roots(os.tmpdir()), "/tmp").some((d) => inside(p, d));
 }
 
-const G = String.raw`\bgit\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*`; // git, with options such as -C <dir> before the subcommand
-const git = (re, flags) => new RegExp(G + re.source, flags);
+// git, with options such as -C <dir> before the subcommand: /\bgit\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*SUB/. As one regex it is quadratic (every "git" starts a scan to the end),
+// so the prefix is walked once, each position is visited once, and SUB is tested (sticky) only where a prefix can end.
+const subPositions = (s, ci) => {
+  const n = s.length, seen = new Uint8Array(n + 1), out = [], todo = [];
+  const ws = (c) => { const k = c.charCodeAt(0); return k === 32 || (k >= 9 && k <= 13) || (k >= 0xa0 && /\s/.test(c)); };
+  const tokenEnd = (i) => { while (i < n && !ws(s[i])) i++; return i; };
+  const skipWs = (i) => { const j = i; while (i < n && ws(s[i])) i++; return i > j ? i : -1; }; // \s+ : at least one
+  for (const m of s.matchAll(ci ? /\bgit\s+/gi : /\bgit\s+/g)) todo.push(m.index + m[0].length);
+  while (todo.length) {
+    const q = todo.pop();
+    if (q > n || seen[q]) continue;
+    seen[q] = 1; out.push(q);
+    if (s[q] !== "-") continue;
+    const e = tokenEnd(q); // -\S+ needs a second character
+    if (e - q < 2) continue;
+    const q1 = skipWs(e);
+    if (q1 < 0) continue;
+    todo.push(q1);
+    if (q1 < n && s[q1] !== "-") { const q2 = skipWs(tokenEnd(q1)); if (q2 >= 0) todo.push(q2); } // [^-\s]\S*\s+
+  }
+  return out;
+};
+const posCache = new Map();
+const cachedPositions = (s, ci) => { const k = (ci ? "i" : "c") + s; let p = posCache.get(k); if (!p) { if (posCache.size > 12) posCache.clear(); p = subPositions(s, ci); posCache.set(k, p); } return p; };
+const git = (re, flags = "") => {
+  const sub = new RegExp(re.source, flags + "y"), ci = flags.includes("i");
+  return { source: re.source, flags, test(s) { for (const p of cachedPositions(s, ci)) { sub.lastIndex = p; if (sub.test(s)) return true; } return false; } };
+};
 // The word vercel/vc anywhere (also after a path: node_modules/.bin/vercel), never vercel.json, *.vercel.app, .vercelignore. Position-free on purpose:
 // wrappers and assignments (sudo, FOO=1, xargs ...) cannot hide it. False positives (echo vercel) are accepted.
 const VC_WORD = String.raw`(?<![\w.-])(?:vercel|vc)(?![\w.:-])`;
@@ -233,7 +259,8 @@ export function decide(input) {
     // For the commit -n check only: the text of -m/--message/-F is blanked unless it holds a command substitution; the rest is checked with quotes stripped.
     const flagsOnly = cmd.replace(MESSAGE_ARG,(m, flag, arg) => (/\$\(|`/.test(arg) ? m : `${flag}""`)).replace(/["'\\]/g, "");
     const bare = stripExpansions(norm); // an empty expansion splits a word (v$@ercel): the rules also see the command without expansions
-    const hit = (re) => re.test(cmd) || re.test(norm) || re.test(bare);
+    const views = [...new Set([cmd, norm, bare])]; // equal copies are tested once
+    const hit = (re) => views.some((v) => re.test(v));
     for (const [re, why] of BASH_DENY) if (hit(re)) return deny(why);
     let first;
     for (const [re, why, crit, unq] of BASH_ASK) if ((re === VC_RE && vcSafe(cmd) && vcSafe(norm) && vcSafe(bare)) || (re === DB_RE && pgLocal(cmd))) continue; else if (unq ? re.test(flagsOnly) : hit(re)) {

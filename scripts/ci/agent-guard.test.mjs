@@ -649,10 +649,13 @@ test("GUARD-71 every Bash rule stays fast on adversarial input at the cap, for t
   let worst = 0, worstRule = "";
   for (const c of inputs) {
     const norm = c.replace(/\$(?=["'])|["'\\]/g, ""), bare = stripExpansions(norm);
-    for (const re of BASH_REGEXES) for (const s of [c, norm, bare]) {
-      re.lastIndex = 0; const t = performance.now(); re.test(s); const d = performance.now() - t;
-      if (d > worst) { worst = d; worstRule = String(re).slice(0, 60); }
+    let sum = 0; // all rules on one input: a rule family that is slow together (the git prefix) shows here
+    for (const re of BASH_REGEXES) for (const s of new Set([c, norm, bare])) {
+      re.lastIndex = 0; const t = performance.now(); re.test(s); const d = performance.now() - t; sum += d;
+      if (d > worst) { worst = d; worstRule = String(re.source ?? re).slice(0, 60); }
     }
+    // about 60 ms locally on the worst input; the quadratic git prefix took 320 ms
+    assert.ok(sum < 150, `all rules on ${JSON.stringify(c.slice(0, 20))}: ${sum.toFixed(0)} ms`);
     let best = Infinity; // best of 3: a busy runner slows one run, not all three
     for (let k = 0; k < 3; k++) { const t = performance.now(); decide({ tool_name: "Bash", tool_input: { command: c }, cwd: root, permission_mode: "auto" }); best = Math.min(best, performance.now() - t); }
     assert.ok(best < 1000, `decide on ${JSON.stringify(c.slice(0, 20))}: ${best.toFixed(0)} ms`);
@@ -661,7 +664,26 @@ test("GUARD-71 every Bash rule stays fast on adversarial input at the cap, for t
   console.log(`# worst single rule: ${worst.toFixed(0)} ms (${worstRule})`);
 });
 
-test("GUARD-72 the watchdog denies and exits 2 when decide() does not answer in time (injected, no environment switch)", async () => {
+test("GUARD-74 the linear git-prefix walk matches exactly what the one-regex form matched", () => {
+  const G = String.raw`\bgit\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*`;
+  const rules = BASH_REGEXES.filter((r) => !(r instanceof RegExp));
+  assert.ok(rules.length >= 8, "the git rules are in BASH_REGEXES");
+  const toks = ["git", "-C", "x", "-c", "a=b", "-", "--no-pager", "push", "origin", "main", "--force", "-f", ":main", "commit", "-m", "-n", "merge", "rebase", "config", "--get", "credential", "--list", "--show-origin", "reset", "--hard", "clean", "-fd", "branch", "-D", "checkout", "--", ".", "restore", "|", ";", "GIT", "-git", "$(git", ")", "\n", "\t", "token"];
+  let seed = 7; const rnd = (n) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
+  let hits = 0;
+  for (const r of rules) {
+    const old = new RegExp(G + r.source, r.flags);
+    for (let k = 0; k < 4000; k++) {
+      let s = ""; for (let i = 2 + rnd(14); i > 0; i--) s += toks[rnd(toks.length)] + [" ", " ", "  ", "\n", "\t"][rnd(5)];
+      const a = old.test(s); hits += a;
+      assert.equal(r.test(s), a, JSON.stringify(s));
+    }
+  }
+  assert.ok(hits > 100, `the fuzz reaches the rules (${hits} hits)`);
+  assert.equal(bash("echo $(git rev-parse HEAD) && FOO=$(git rev-parse x) git push origin main", "auto"), "deny");
+});
+
+test("GUARD-72the watchdog denies and exits 2 when decide() does not answer in time (injected, no environment switch)", async () => {
   const mk = (command) => JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd: root, permission_mode: "auto" });
   const t = performance.now();
   const r = await runCli(mk("ls"), { decideModule: new URL("./fixtures/spin-decide.mjs", import.meta.url).href, watchdogMs: 300 });
