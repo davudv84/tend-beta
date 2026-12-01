@@ -33,11 +33,12 @@ const DESK = { w: 720, h: 450 }, PHONE = { w: 360, h: 400 };
  * What each plane shows: a real screen of the app (always its dark theme), cropped to the part that matters, on a desktop and on a
  * phone, and the one thing to look at (a box in % of the screenshot, ringed while the step is on). Measured on the screenshots.
  */
-const SHOWN: { shot: ScreenName; desk: Crop; phone: Crop; focus: Box; phoneFocus?: Box }[] = [
-  { shot: "connect", desk: [18, 2, 54], phone: [19, 3, 26], focus: [20, 20.6, 24, 19.6] },
-  { shot: "policies-edit", desk: [2, 30, 70], phone: [2, 31, 46], focus: [12.4, 38.4, 14.6, 5.6] },
-  { shot: "approvals-card", desk: [0, 0, 70], phone: [1, 5, 44], focus: [1.8, 49.8, 12.6, 7.4] },
-  { shot: "activity", desk: [19, 20, 79], phone: [28.5, 29, 40], focus: [20, 60.2, 76, 8.4], phoneFocus: [28.8, 60.2, 39.4, 8.4] },
+const SHOWN: { shot: ScreenName; desk: Crop; phone: Crop; focus: Box; phoneFocus?: Box; r: number }[] = [
+  // `r`: the corner radius of the thing ringed, in pixels of the screenshot, so the ring follows the real shape.
+  { shot: "connect", desk: [18, 2, 54], phone: [18, 3, 36], focus: [20.5, 21.1, 23.3, 18.7], r: 24 },
+  { shot: "policies-edit", desk: [1, 14, 98], phone: [2, 31, 46], focus: [13.04, 38.93, 13.33, 4.64], r: 17 },
+  { shot: "approvals-card", desk: [0.5, 0, 98], phone: [1, 5, 52], focus: [2.43, 50.4, 11.39, 6.27], r: 12 },
+  { shot: "activity", desk: [19, 20, 79], phone: [19.5, 29, 44], focus: [20, 60.2, 76, 8.4], phoneFocus: [20, 60.2, 43, 8.4], r: 20 },
 ];
 
 const rnd = (v: number) => Math.round(v * 1000) / 1000;
@@ -278,7 +279,9 @@ function Plane({ i }: { i: number }) {
   const sh = SHOWN[i];
   const set = darkSet(sh.shot);
   const d = place(sh.shot, sh.desk, DESK.w / DESK.h, sh.focus), m = place(sh.shot, sh.phone, PHONE.w / PHONE.h, sh.phoneFocus ?? sh.focus);
-  const style = { ...boxVars("", d.img), ...boxVars("m", m.img), ...boxVars("r", d.box), ...boxVars("mr", m.box) } as React.CSSProperties;
+  // The ring's corner radius in scene pixels: the screenshot's own radius times how much the crop is magnified on this plane.
+  const rr = (crop: Crop, plane: { w: number }) => `${Math.round(((sh.r * plane.w) / ((crop[2] / 100) * set.w)) * 10) / 10}px`;
+  const style = { ...boxVars("", d.img), ...boxVars("m", m.img), ...boxVars("r", d.box), ...boxVars("mr", m.box), "--rr": rr(sh.desk, DESK), "--mrr": rr(sh.phone, PHONE) } as React.CSSProperties;
   const sizes = "(max-width: 767px) 360vw, 95vw";
   return (
     <div className="absolute inset-0" style={style}>

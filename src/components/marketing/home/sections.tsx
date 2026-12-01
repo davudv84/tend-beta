@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowRightIcon, CheckIcon, MinusIcon } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { ArrowLeftIcon, ArrowRightIcon, BotIcon, CheckIcon, GlobeIcon, MinusIcon, PlugIcon, UsersIcon, WorkflowIcon } from "lucide-react";
 import { useT } from "@/i18n/client";
 import { BRAND_ICONS } from "@/lib/brand-icons";
+import REPORT from "@/lib/verification-report.json";
 import { INTEGRATIONS, statusOf, type IntegrationCategory, type IntegrationId } from "@/lib/integrations-catalog";
 import { cn } from "@/lib/utils";
 import { BrandMark } from "@/ui/brand-mark";
@@ -119,35 +120,121 @@ function Flow() {
 
 // ——— What you control ———
 
-const CONTROL: { key: "agents" | "rules" | "activity"; shot: ScreenName; crop: Crop }[] = [
-  { key: "agents", shot: "agents", crop: [19.5, 16, 33] },
-  { key: "rules", shot: "policies-edit", crop: [2, 32.5, 46] },
-  { key: "activity", shot: "activity", crop: [28.5, 43.6, 41] },
+type ControlKey = "agents" | "rules" | "activity" | "checks" | "integrations";
+/** The first three are the controls; the last two are the same neighbours as on the rest of the site. */
+const CONTROL: { key: ControlKey; shot: ScreenName; crop: Crop; href: string }[] = [
+  { key: "agents", shot: "agents", crop: [19.5, 16, 33], href: "/product/agents" },
+  { key: "rules", shot: "policies-edit", crop: [2, 32.5, 46], href: "/product/rules" },
+  { key: "activity", shot: "activity", crop: [28.5, 43.6, 41], href: "/product/activity" },
+  { key: "checks", shot: "checks", crop: [19, 10, 50], href: "/product/checks" },
+  { key: "integrations", shot: "integrations", crop: [27, 10, 45], href: "/verification-report" },
 ];
 
-/** Three controls, each shown on the real screen where it lives. */
+/** How fast the row drifts by itself, in pixels a second (as on the rest of the site). */
+const DRIFT = 26;
+/** Copies of the row: the strip stays inside the second and third and steps one copy's width whenever it leaves them. */
+const COPIES = 4;
+
+/**
+ * What you control, as an endless row of cards that runs to both edges of the window: the same loop as "Everything around the approval"
+ * on the main site. The cards are drawn four times in a row and the strip stays in the middle two by stepping one copy's width whenever it
+ * leaves them, which nobody can see because the copies are identical. It drifts slowly to the left by itself and stops while the pointer
+ * or the focus is on it, for a moment after anyone scrolls it, when it is off screen, and for good under reduced motion. Swipe, trackpad,
+ * the arrows and the arrow keys all work, in both directions. Only the second copy is in the tab order and the accessibility tree.
+ * shortcut: one copy (five cards, about 2100px) must be at least half a window wide; add copies if cards are removed or windows exceed ~4000px.
+ */
 export function Control() {
   const t = useT();
   const c = t.land.control;
+  const e = t.front.everything;
   const alts = t.land.passage.alts;
-  const alt = { agents: t.front.shots.agents, rules: alts.rules, activity: alts.activity };
+  const alt = { agents: t.front.shots.agents, rules: alts.rules, activity: alts.activity, checks: t.front.shots.checks, integrations: t.front.shots.integrations };
+  const copy = (k: ControlKey): [string, string] => (k === "checks" || k === "integrations" ? e.cards[k] : c.items[k]);
+  const strip = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    const el = strip.current;
+    if (!el) return;
+    const n = CONTROL.length;
+    const period = () => (el.children[n] as HTMLElement).offsetLeft - (el.children[0] as HTMLElement).offsetLeft;
+    // Keep scrollLeft in [one copy, two copies): the same picture, one copy over, so the step cannot be seen.
+    const wrap = () => {
+      const w = period();
+      if (el.scrollLeft < w) el.scrollLeft += w;
+      else if (el.scrollLeft >= w * 2) el.scrollLeft -= w;
+    };
+    const home = () => { el.scrollLeft = period(); };
+    home();
+    addEventListener("resize", home);
+    let idle = 0;
+    const onScroll = () => { clearTimeout(idle); idle = window.setTimeout(wrap, 120); };
+    el.addEventListener("scroll", onScroll, { passive: true });
+
+    let frame = 0, last = 0, pos = el.scrollLeft, wrote = el.scrollLeft, quietUntil = 0, visible = false, held = false;
+    const hold = () => { held = true; };
+    const release = () => { held = false; };
+    const on = [["pointerenter", hold], ["pointerleave", release], ["focusin", hold], ["focusout", release]] as const;
+    for (const [name, fn] of on) el.addEventListener(name, fn);
+    const io = new IntersectionObserver(([x]) => { visible = x.isIntersecting; });
+    io.observe(el);
+    const tick = (now: number) => {
+      const dt = Math.min(64, now - last);
+      last = now;
+      // Somebody moved it (a swipe, the wheel, an arrow): leave it alone for a moment.
+      if (Math.abs(el.scrollLeft - wrote) > 2) quietUntil = now + 2500;
+      if (visible && !held && now > quietUntil) {
+        pos += (dt * DRIFT) / 1000;
+        if (pos >= period() * 2) pos -= period();
+        el.scrollLeft = pos;
+      } else pos = el.scrollLeft;
+      wrote = el.scrollLeft;
+      frame = requestAnimationFrame(tick);
+    };
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) frame = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(idle);
+      io.disconnect();
+      removeEventListener("resize", home);
+      el.removeEventListener("scroll", onScroll);
+      for (const [name, fn] of on) el.removeEventListener(name, fn);
+    };
+  }, []);
+  const move = (dir: 1 | -1) => {
+    const el = strip.current;
+    const card = el?.querySelector("li");
+    if (!el || !card) return;
+    el.scrollBy({ left: dir * (card.getBoundingClientRect().width + 16), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  };
+  const arrow = "mk-press grid size-11 place-items-center rounded-full border border-white/[0.14] text-foreground/80 outline-none hover:bg-white/[0.06]";
+  // The row starts where the page's text starts and runs to the window's edge on both sides.
+  const gutter = "px-5 sm:px-8 xl:px-[calc((100vw-1200px)/2+2rem)]";
   return (
     <Band label="control-title" line={false} className={TONE.deep}>
-      <Container className={pad}>
-        <Head id="control-title" title={c.title} />
-        <ul className="mt-14 grid gap-12 md:mt-20 md:grid-cols-3 md:gap-8 lg:gap-10">
-          {CONTROL.map(({ key, shot, crop }, i) => (
-            <Reveal as="li" key={key} delay={i * 80}>
+      <div className={pad}>
+        <Container className="flex items-end justify-between gap-6">
+          <div>
+            <h2 id="control-title" className={cn(display, "max-w-[17ch]")}>{c.title}</h2>
+            <p className="mt-4 text-[13px] text-foreground/55 md:hidden">{e.swipe}</p>
+          </div>
+          <div className="hidden gap-2 md:flex">
+            <button type="button" onClick={() => move(-1)} aria-label={e.prev} className={arrow}><ArrowLeftIcon className="size-4" strokeWidth={1.75} aria-hidden /></button>
+            <button type="button" onClick={() => move(1)} aria-label={e.next} className={arrow}><ArrowRightIcon className="size-4" strokeWidth={1.75} aria-hidden /></button>
+          </div>
+        </Container>
+        {/* Focusable so the arrow keys scroll it. The strip scrolls inside its own box, so the page never gains a horizontal scrollbar. */}
+        <ul ref={strip} tabIndex={0} aria-label={c.title} className={cn("mk-strip mt-12 flex gap-4 overflow-x-auto pb-2 focus-visible:!outline-offset-[-2px] md:mt-16", gutter)}>
+          {Array.from({ length: COPIES }, (_, ci) => CONTROL.map(({ key, shot, crop, href }) => (
+            <li key={`${ci}-${key}`} aria-hidden={ci !== 1 || undefined} inert={ci !== 1} className="w-[82vw] max-w-[400px] shrink-0 sm:w-[400px]">
               <div className="rounded-2xl border border-white/[0.09] bg-[#1a1a1a] p-1.5 shadow-[0_30px_60px_-34px_rgb(0_0_0/0.9)]">
-                <ScreenCrop name={shot} crop={crop} aspect={4 / 3} alt={alt[key]} sizes="(min-width: 768px) 32vw, 92vw" className="rounded-[11px]" />
+                <ScreenCrop name={shot} crop={crop} aspect={4 / 3} alt={ci === 1 ? alt[key] : ""} sizes="(min-width: 640px) 400px, 82vw" className="rounded-[11px]" />
               </div>
-              <h3 className="mt-7 text-[20px] font-medium tracking-[-0.015em]">{c.items[key][0]}</h3>
-              <p className="mt-2 max-w-[36ch] text-[15.5px] leading-[1.55] text-foreground/65">{c.items[key][1]}</p>
-              <TextLink href={`/product/${key}`} className="mt-3">{t.front.product[key].name}</TextLink>
-            </Reveal>
-          ))}
+              <h3 className="mt-6 text-[20px] font-medium tracking-[-0.015em]">{copy(key)[0]}</h3>
+              <p className="mt-2 max-w-[36ch] text-[15.5px] leading-[1.55] text-foreground/65">{copy(key)[1]}</p>
+              <TextLink href={href} className="mt-3">{key === "integrations" ? t.land.works.report : t.front.product[key].name}</TextLink>
+            </li>
+          )))}
         </ul>
-      </Container>
+      </div>
     </Band>
   );
 }
@@ -187,9 +274,10 @@ export function ProductView() {
           {/* The same notes for everyone who doesn't see the drawing. */}
           <ul className="sr-only">{CALLOUTS.map(([k]) => <li key={k}>{v.callouts[k]}</li>)}</ul>
         </Reveal>
-        <Reveal className="mx-auto mt-12 w-[min(80vw,330px)] md:hidden">
-          <div className="overflow-hidden rounded-[38px] border-[6px] border-[#262626] shadow-[0_40px_80px_-30px_rgb(0_0_0/0.95)]">
-            <ScreenCrop name="phone-approvals" crop={[0, 0, 100]} aspect={1170 / 2532} alt={t.front.shots["phone-approvals"]} sizes="330px" />
+        {/* One whole phone screen with the waiting request and both buttons, sized by the window's width and height so it always fits. */}
+        <Reveal className="mx-auto mt-12 md:hidden" style={{ width: "min(78vw, 300px, calc((100svh - 160px) * 0.455))" }}>
+          <div className="rounded-[46px] border border-white/[0.14] bg-[#0b0b0b] p-[7px] shadow-[0_40px_80px_-30px_rgb(0_0_0/0.95),inset_0_0_0_1px_rgb(255_255_255/0.04)]">
+            <ScreenCrop name="pstory-2" crop={[0, 0, 100]} aspect={1170 / 2532} alt={v.phoneAlt} sizes="300px" className="rounded-[39px]" />
           </div>
         </Reveal>
         <div className="mt-10 flex justify-center">
@@ -200,146 +288,22 @@ export function ProductView() {
   );
 }
 
-// ——— How to start ———
-
-/** The screen each step shows, cropped (aspect 16:10): your workspace, the guided connect screen, an agent's rules. */
-const START_SHOTS: { shot: ScreenName; crop: Crop }[] = [
-  { shot: "overview", crop: [0, 0, 100] },
-  { shot: "connect", crop: [16, 2, 62] },
-  { shot: "policies-edit", crop: [2, 30, 70] },
-];
-
-/** Section progress, 0 → 1, while a tall section scrolls past its pinned stage. */
-function useStageProgress(ref: React.RefObject<HTMLElement | null>, on: boolean, onProgress: (p: number) => void) {
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || !on) return;
-    let raf = 0;
-    const read = () => {
-      raf = 0;
-      const span = el.offsetHeight - innerHeight;
-      onProgress(span > 0 ? Math.min(1, Math.max(0, -el.getBoundingClientRect().top / span)) : 0);
-    };
-    const tick = () => { if (!raf) raf = requestAnimationFrame(read); };
-    read();
-    addEventListener("scroll", tick, { passive: true });
-    addEventListener("resize", tick);
-    return () => { cancelAnimationFrame(raf); removeEventListener("scroll", tick); removeEventListener("resize", tick); };
-  }, [ref, on, onProgress]);
-}
-
-/**
- * How to start, in three steps. The section is pinned while you scroll through it: a track fills, the step you are on lights up and
- * its real screen takes the stage. It reverses when you scroll up. Under reduced motion nothing is pinned: the three steps and their
- * screens are listed one after the other.
- */
-export function Start({ accounts, demo }: { accounts: boolean; demo: boolean }) {
-  const t = useT();
-  const s = t.land.start;
-  const alts = t.land.passage.alts;
-  const alt = [t.front.shots.overview, alts.connect, alts.rules];
-  const create = accounts ? "/account/sign-up" : "/operator";
-  const root = useRef<HTMLElement>(null);
-  const [reduced, setReduced] = useState(false);
-  const [active, setActive] = useState(0);
-  useEffect(() => {
-    const mq = matchMedia("(prefers-reduced-motion: reduce)");
-    const sync = () => setReduced(mq.matches);
-    sync();
-    mq.addEventListener("change", sync);
-    return () => mq.removeEventListener("change", sync);
-  }, []);
-  const onProgress = useCallback((p: number) => {
-    root.current?.style.setProperty("--sp", p.toFixed(4));
-    setActive(Math.min(2, Math.floor(p * 3)));
-  }, []);
-  useStageProgress(root, !reduced, onProgress);
-  const action = [
-    demo ? <DemoButton key="a" note={false} /> : <PrimaryLink key="a" href={create}>{t.front.create}</PrimaryLink>,
-    <TextLink key="b" href="/docs">{s.docs}</TextLink>,
-    <TextLink key="c" href="/product/rules">{t.front.product.rules.name}</TextLink>,
-  ];
-  const stepBody = (st: (typeof s.steps)[number]) => ("demo" in st && demo ? st.demo : st.body);
-  const frame = "overflow-hidden rounded-2xl border border-white/[0.1] bg-[#121212] p-1.5 shadow-[0_50px_100px_-40px_rgb(0_0_0/0.95)]";
-
-  if (reduced) {
-    return (
-      <Band label="start-title" line={false} className={TONE.deep}>
-        <Container className={pad}>
-          <Head id="start-title" title={s.title} body={s.body} />
-          <ol className="mt-14 grid gap-14 md:mt-20">
-            {s.steps.map((st, i) => (
-              <li key={st.title} className="grid items-center gap-6 md:grid-cols-2 md:gap-12">
-                <div>
-                  <span className="grid size-9 place-items-center rounded-full border border-white/[0.16] text-[14px] tabular-nums">{i + 1}</span>
-                  <h3 className="mt-5 text-[22px] font-medium tracking-[-0.015em]">{st.title}</h3>
-                  <p className="mt-2 max-w-[34ch] text-[16px] leading-[1.55] text-foreground/65">{stepBody(st)}</p>
-                  <div className="mt-5 flex">{action[i]}</div>
-                </div>
-                <div className={frame}><ScreenCrop name={START_SHOTS[i].shot} crop={START_SHOTS[i].crop} aspect={1.6} alt={alt[i]} sizes="(min-width: 768px) 45vw, 92vw" className="rounded-[11px]" /></div>
-              </li>
-            ))}
-          </ol>
-        </Container>
-      </Band>
-    );
-  }
-
-  return (
-    <Band label="start-title" line={false} className={cn(TONE.deep, "relative h-[300vh] max-md:h-[260vh]")}>
-      <div ref={(el) => { root.current = el?.parentElement ?? null; }} className="sr-only" />
-      <div className="sticky top-0 flex h-svh items-center overflow-hidden pt-16">
-        <Container className="grid w-full items-center gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] lg:gap-16">
-          <div>
-            <h2 id="start-title" className="mk-display text-[clamp(2rem,4vw,3.25rem)]">{s.title}</h2>
-            <ol className="relative mt-8 grid gap-1 pl-10 md:mt-10">
-              {/* The track; its mint part grows with the scroll. */}
-              <span aria-hidden className="absolute top-3 bottom-3 left-[15px] w-px bg-white/[0.14]" />
-              <span aria-hidden className="absolute top-3 bottom-3 left-[15px] w-px origin-top bg-sage" style={{ transform: "scaleY(var(--sp, 0))" }} />
-              {s.steps.map((st, i) => {
-                const on = i === active, done = i < active;
-                return (
-                  <li key={st.title} aria-current={on ? "step" : undefined} className={cn("relative py-3 transition-opacity duration-500 ease-[var(--ease-out)]", on ? "opacity-100" : "opacity-60")}>
-                    <span className={cn("absolute top-3.5 -left-10 grid size-[30px] place-items-center rounded-full border text-[13px] font-medium tabular-nums transition-colors duration-500", on ? "border-sage bg-[#17201c] text-sage" : done ? "border-sage/60 bg-[#131313] text-sage" : "border-white/[0.18] bg-[#131313] text-foreground/70")}>{i + 1}</span>
-                    <h3 className="text-[20px] font-medium tracking-[-0.015em] md:text-[22px]">{st.title}</h3>
-                    <div className={cn("grid transition-[grid-template-rows,opacity] duration-500 ease-[var(--ease-out)]", on ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0")}>
-                      <div className="overflow-hidden">
-                        <p className="mt-1.5 max-w-[34ch] text-[15.5px] leading-[1.55] text-foreground/65">{stepBody(st)}</p>
-                        <div className="mt-4 flex pb-1">{action[i]}</div>
-                      </div>
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
-            <p className="mt-6 max-w-[40ch] text-[14.5px] text-foreground/55 max-lg:hidden">{s.body}</p>
-          </div>
-          <div className={cn(frame, "relative")} aria-hidden>
-            <div className="relative overflow-hidden rounded-[11px]" style={{ aspectRatio: 1.6 }}>
-              {START_SHOTS.map(({ shot, crop }, i) => (
-                <div key={shot} className="absolute inset-0 transition-[opacity,transform] duration-700 ease-[var(--ease-out)]" style={{ opacity: i === active ? 1 : 0, transform: i === active ? "none" : `translateY(${i < active ? -2 : 2}%) scale(0.985)` }}>
-                  <ScreenCrop name={shot} crop={crop} aspect={1.6} alt="" sizes="(min-width: 1024px) 55vw, 92vw" className="absolute inset-0 !aspect-auto" />
-                </div>
-              ))}
-            </div>
-          </div>
-        </Container>
-      </div>
-      {/* The same three steps for assistive technology: the pinned view above comes and goes with scrolling. */}
-      <ol className="sr-only">{s.steps.map((st, i) => <li key={st.title}><h3>{st.title}</h3><p>{stepBody(st)}</p><span>{alt[i]}</span></li>)}</ol>
-    </Band>
-  );
-}
-
 // ——— What it works with ———
 
 /** The order verified integrations are named in: the agents people run first, then frameworks, then the plain protocols. */
-const ORDER: IntegrationId[] = ["claudeCode", "claude", "openai", "mcp", "langchain", "langgraph", "crewai", "autogen", "pydanticAi", "mastra", "ollama", "http", "openaiCompatible"];
-/** The verified ones in three columns by the catalog's own categories. */
+const ORDER: IntegrationId[] = ["claudeCode", "claude", "openai", "ollama", "langchain", "langgraph", "crewai", "autogen", "pydanticAi", "mastra", "mcp", "http", "openaiCompatible"];
+/** The verified ones in three groups by the catalog's own categories. */
 const GROUPS: ["agents" | "frameworks" | "protocols", IntegrationCategory[]][] = [["agents", ["agent", "provider"]], ["frameworks", ["framework"]], ["protocols", ["protocol"]]];
 const rank = (id: IntegrationId) => { const i = ORDER.indexOf(id); return i < 0 ? ORDER.length : i; };
+/** Where no official brand mark is in the catalog (brand-icons.ts), a neutral symbol stands in: never an invented logo or a letter. */
+const FALLBACK: Partial<Record<IntegrationId, React.ComponentType<{ className?: string; strokeWidth?: number; "aria-hidden"?: boolean }>>> = {
+  openai: BotIcon, autogen: UsersIcon, pydanticAi: BotIcon, mastra: WorkflowIcon, http: GlobeIcon, openaiCompatible: PlugIcon,
+};
 
-/** What TEND works with, straight from the catalog and its verification report: verified ones, then the rest, labelled as such. */
+/**
+ * What TEND works with, from the catalog and its verification report: the verified ones in three small groups, then the rest, labelled
+ * as such. "Verified" is TEND's own test suite, and the section says so; there is no certification, customer or partner here.
+ */
 export function Works() {
   const t = useT();
   const k = t.land.works;
@@ -347,49 +311,56 @@ export function Works() {
   const verified = by((s) => s === "verified");
   const implemented = by((s) => s === "compatible" || s === "blocked");
   const planned = by((s) => s === "planned");
+  const date = REPORT.generatedAt.slice(0, 10);
   return (
     <Band label="works-title" line={false} className={TONE.base}>
       <Container className={pad}>
         <Head id="works-title" title={k.title} body={k.body} />
         <Reveal className="mt-14 md:mt-20">
-          <p className="flex items-center gap-2 text-[14px] text-foreground/70"><CheckIcon className="size-4 text-sage" strokeWidth={2.25} aria-hidden />{k.verified} · {verified.length}</p>
-          <div className="mt-6 grid gap-10 md:grid-cols-2 md:gap-8 lg:grid-cols-3">
+          <div className="grid gap-px overflow-hidden rounded-2xl border border-white/[0.09] bg-white/[0.09] md:grid-cols-3">
             {GROUPS.map(([g, cats]) => {
               const list = verified.filter((i) => cats.includes(i.category));
               if (!list.length) return null;
               return (
-                <div key={g}>
+                <div key={g} className="bg-[#1a1a1a] p-6 md:p-7">
                   <h3 className="text-[13px] text-foreground/55">{k.groups[g]}</h3>
-                  <ul className="mt-3 divide-y divide-white/[0.07] border-y border-white/[0.07]">
-                    {list.map((i) => (
-                      <li key={i.id} className="flex min-h-[52px] items-center gap-3">
-                        {i.logo ? (
-                          <svg aria-hidden viewBox="0 0 24 24" className="size-[18px] shrink-0 fill-current text-foreground/85"><path d={BRAND_ICONS[i.logo].path} /></svg>
-                        ) : (
-                          <span aria-hidden className="grid size-[18px] shrink-0 place-items-center rounded-[5px] bg-white/[0.08] text-[10.5px] font-semibold text-foreground/70">{i.name[0]}</span>
-                        )}
-                        <span className="min-w-0 flex-1 truncate text-[15.5px] tracking-[-0.01em] text-foreground/90">{i.name}</span>
-                        <CheckIcon className="size-4 shrink-0 text-sage" strokeWidth={2.25} aria-label={k.verified} />
-                      </li>
-                    ))}
+                  <ul className="mt-4 grid gap-3.5">
+                    {list.map((i) => {
+                      const Fallback = FALLBACK[i.id];
+                      return (
+                        <li key={i.id} className="flex items-center gap-3 text-[15.5px] tracking-[-0.01em] text-foreground/90">
+                          <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-lg border border-white/[0.08] bg-[#222] text-foreground/85">
+                            {i.logo ? <svg viewBox="0 0 24 24" className="size-[18px] fill-current"><path d={BRAND_ICONS[i.logo].path} /></svg>
+                              : Fallback ? <Fallback className="size-[17px]" strokeWidth={1.6} aria-hidden /> : null}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate">{i.name}</span>
+                          <CheckIcon className="size-4 shrink-0 text-sage" strokeWidth={2.25} aria-label={k.verified} />
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
               );
             })}
           </div>
         </Reveal>
-        <div className="mt-12 grid gap-8 border-t border-white/[0.08] pt-8 md:grid-cols-[minmax(0,1fr)_auto] md:items-start md:gap-12">
-          <div className="grid gap-6">
+        <div className="mt-8 grid gap-6 md:grid-cols-[minmax(0,1fr)_auto] md:items-start md:gap-12">
+          <div className="grid gap-5">
+            <p className="max-w-[62ch] text-[14.5px] leading-[1.55] text-foreground/65">{k.note(verified.length, date)}</p>
             {([[k.notTested, implemented], [k.planned, planned]] as const).filter(([, l]) => l.length).map(([label, list]) => (
               <div key={label}>
-                <p className="text-[14px] text-foreground/60">{label}</p>
-                <ul className="mt-3 flex flex-wrap gap-2">
+                <p className="text-[13.5px] text-foreground/60">{label}</p>
+                <ul className="mt-2.5 flex flex-wrap gap-2">
                   {list.map((i) => <li key={i.id} className="rounded-full border border-dashed border-white/[0.16] px-3 py-1 text-[13.5px] text-foreground/65">{i.name}</li>)}
                 </ul>
               </div>
             ))}
+            <p className="max-w-[62ch] text-[13.5px] leading-[1.55] text-foreground/55">{k.generic}</p>
           </div>
-          <TextLink href="/verification-report">{k.report}</TextLink>
+          <ul className="flex flex-col md:items-end">
+            <li><TextLink href="/verification-report">{k.report}</TextLink></li>
+            <li><TextLink href="/docs">{k.docs}</TextLink></li>
+          </ul>
         </div>
       </Container>
     </Band>
