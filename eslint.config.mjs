@@ -20,6 +20,8 @@ const eslintConfig = defineConfig([
     // Local data and tool state, never part of the app.
     ".data/**",
     "**/.claude-flow/**",
+    // Agent worktrees (scripts/agent-worktree.mjs): each is linted in its own checkout.
+    ".claude/worktrees/**",
   ]),
 ]);
 

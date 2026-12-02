@@ -40,11 +40,25 @@ async function tempDb() {
   const admin = new pg.Client({ connectionString: URL_ });
   await admin.connect();
   const name = `tend_test_${randomBytes(6).toString("hex")}`;
-  await admin.query(`CREATE DATABASE ${name}`);
   const u = new URL(URL_);
   u.pathname = `/${name}`;
-  const db = await postgres(u.toString());
-  await migrate(db);
+  let db: DB;
+  try {
+    await admin.query(`CREATE DATABASE ${name}`);
+    db = await postgres(u.toString());
+  } catch (e) {
+    await admin.end().catch(() => {});
+    throw e;
+  }
+  try {
+    await migrate(db);
+  } catch (e) {
+    // A failed setup must not leave a pool, an admin connection or a database behind: open handles keep the test process (and CI) alive.
+    await db.close().catch(() => {});
+    await admin.query(`DROP DATABASE ${name} WITH (FORCE)`).catch(() => {});
+    await admin.end().catch(() => {});
+    throw e;
+  }
   return {
     db,
     close: async () => {
@@ -424,8 +438,8 @@ test("the read-only demo account on PostgreSQL: overlapping first sign-ins creat
     for (const r of results) {
       const cookie = (r as PromiseFulfilledResult<{ value: string }>).value.value;
       const as = (method: string) => new Request("http://tend.test/api/v1/agents", { method, headers: { host: "tend.test", cookie: `${sessionCookieName()}=${cookie}` } });
-      assert.equal(await requireOperator(as("GET"), t.db).then(() => "ok", (e) => e.code), "ok");
-      for (const method of ["POST", "DELETE"]) assert.equal(await requireOperator(as(method), t.db).then(() => "ok", (e) => e.code), "read_only_account", method);
+      assert.equal(await requireOperator(as("GET"), t.db, "view").then(() => "ok", (e) => e.code), "ok");
+      for (const method of ["POST", "DELETE"]) assert.equal(await requireOperator(as(method), t.db, "view").then(() => "ok", (e) => e.code), "read_only_account", method);
     }
   } finally {
     delete process.env.TEND_DEMO_ACCOUNT;
@@ -517,8 +531,9 @@ test("central policy on a real pool: five operators save from the same version a
 test("time limits work through a transaction-pooling proxy: no startup parameter is sent, each transaction sets its own, and a stuck query fails closed", { skip }, async () => {
   const before = process.env.TEND_DB_TIMEOUT_MS;
   process.env.TEND_DB_TIMEOUT_MS = "300";
-  const t = await tempDb();
+  let opened: Awaited<ReturnType<typeof tempDb>> | undefined;
   try {
+    const t = (opened = await tempDb()); // migrations must not inherit the 300 ms runtime limit
     // PgBouncer (Neon's pooled connections) refuses unknown startup parameters: none may be set on the connection itself.
     assert.equal((await t.db.get<{ statement_timeout: string }>("SHOW statement_timeout"))!.statement_timeout, "0", "nothing set at connection level");
     assert.equal(await t.db.tx(async (q) => (await q.get<{ statement_timeout: string }>("SHOW statement_timeout"))!.statement_timeout), "300ms", "set inside the transaction");
@@ -534,7 +549,7 @@ test("time limits work through a transaction-pooling proxy: no startup parameter
     assert.ok(asked === "ok" || asked === "57014", `either it waited for the lock within the limit or was cancelled (${asked})`);
     assert.equal(await count(t.db, "SELECT COUNT(*)::int AS n FROM authorizations WHERE status = 'consumed'"), 0, "nothing was spent either way");
   } finally {
-    await t.close();
+    await opened?.close();
     if (before === undefined) delete process.env.TEND_DB_TIMEOUT_MS; else process.env.TEND_DB_TIMEOUT_MS = before;
   }
 });
@@ -575,5 +590,34 @@ test("an instance on schema 9 with data (what the current beta deployment runs) 
     await db.close();
     await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);
     await admin.end();
+  }
+});
+
+test("tx refuses a timeoutMs that would switch the server limit off or is not a plain integer in range (no database needed: it fails before connecting)", async () => {
+  const db = await postgres("postgres://u:p@127.0.0.1:1/none");
+  try {
+    for (const timeoutMs of [0, -1, Number.NaN, 1.5, 400_000, 99, Infinity]) await assert.rejects(db.tx(async () => "ran", { timeoutMs }), /timeoutMs must be an integer/, String(timeoutMs));
+  } finally {
+    await db.close();
+  }
+});
+
+test("migrate gives up on a lock another session holds after about 10 s (lock_timeout, 55P03), not after the 300 s migration limit", { skip }, async () => {
+  const t = await tempDb();
+  const u = new URL(URL_);
+  u.pathname = `/${(await t.db.get<{ d: string }>("SELECT current_database() AS d"))!.d}`;
+  const holder = new pg.Client({ connectionString: u.toString() });
+  try {
+    await holder.connect();
+    await holder.query("BEGIN");
+    await holder.query("LOCK TABLE schema_migrations IN ACCESS EXCLUSIVE MODE"); // migrate reads it first, as it would an ALTER TABLE behind live traffic
+    const started = Date.now();
+    assert.equal(await sqlState(() => migrate(t.db)), "55P03", "a lock wait ends in a lock timeout");
+    assert.ok(Date.now() - started < 15_000, `within the lock limit, not the 300 s statement limit (${Date.now() - started} ms)`);
+    // Negative control (not runnable without a database here): remove `SET LOCAL lock_timeout` from migrate() and this wait lasts 300 s, so the bound fails.
+  } finally {
+    await holder.query("ROLLBACK").catch(() => {});
+    await holder.end().catch(() => {});
+    await t.close();
   }
 });

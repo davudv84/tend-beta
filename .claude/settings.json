@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "model": "opus",
+  "permissions": {
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Read(./.vercel/**)",
+      "Bash(git push origin main)",
+      "Bash(git push origin main:*)",
+      "Bash(vercel --prod:*)",
+      "Bash(vercel deploy --prod:*)",
+      "Bash(vercel env pull:*)",
+      "Bash(git push --force:*)",
+      "Bash(git push -f:*)",
+      "Bash(git push --mirror:*)",
+      "Bash(gh auth token:*)",
+      "Read(~/.claude/.credentials.json)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [{ "type": "command", "command": "if command -v timeout >/dev/null 2>&1; then timeout 8 node \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard.mjs\"; else node \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard.mjs\"; fi || exit 2", "timeout": 10 }]
+      }
+    ]
+  }
+}
