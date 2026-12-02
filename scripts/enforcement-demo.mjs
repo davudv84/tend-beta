@@ -38,6 +38,7 @@ async function call(method, p, { body, cookie, key, headers = {} } = {}) {
     method,
     headers: { ...(body !== undefined && { "content-type": "application/json" }), ...(cookie && { cookie }), ...(key && { authorization: `Bearer ${key}` }), ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
+    redirect: "manual", // local server only: a redirect is a result to read, never followed
   });
   const text = await res.text();
   let data = null;
@@ -200,7 +201,7 @@ async function main() {
     const proxy = createServer(async (req, res) => {
       const chunks = [];
       for await (const c of req) chunks.push(c);
-      const r = await fetch(URL_ + req.url, { method: req.method, headers: { ...req.headers, host: new URL(URL_).host }, body: chunks.length ? Buffer.concat(chunks) : undefined });
+      const r = await fetch(URL_ + req.url, { method: req.method, headers: { ...req.headers, host: new URL(URL_).host }, body: chunks.length ? Buffer.concat(chunks) : undefined, redirect: "manual" });
       const body = Buffer.from(await r.arrayBuffer());
       if (proxyState.drop && req.url.startsWith("/api/v1/authorize")) { proxyState.drop = false; req.socket.destroy(); return; } // processed, answer lost
       res.writeHead(r.status, { "content-type": r.headers.get("content-type") ?? "application/json" });

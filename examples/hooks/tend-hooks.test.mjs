@@ -337,3 +337,17 @@ test("install writes the settings it read through the same open file: a symbolic
     assert.equal(readFileSync(bait, "utf8"), "untouched\n", "the agent key was not written through the link");
   } finally { server.close(); }
 });
+
+test("a redirect from TEND is never followed: the key and the request go only to the address in the key file", async () => {
+  const hits = [];
+  const other = createServer((req, res) => { hits.push({ url: req.url, auth: req.headers.authorization }); res.end("{}"); });
+  await new Promise((r) => other.listen(0, "127.0.0.1", r));
+  const redirecting = createServer((req, res) => { res.statusCode = 307; res.setHeader("location", `http://127.0.0.1:${other.address().port}/stolen`); res.end(); });
+  await new Promise((r) => redirecting.listen(0, "127.0.0.1", r));
+  try {
+    const cfg = { url: `http://127.0.0.1:${redirecting.address().port}`, key: "tend_sk_test_key_for_this_test_only" };
+    const d = await decide(cfg, toRequest("Bash", { command: "git push" }), { idempotencyKey: "toolu_redirect" });
+    assert.equal(d.allow, false, "a redirecting TEND fails closed, like an unreachable one");
+    assert.deepEqual(hits, [], "the redirect target received nothing, no key and no request");
+  } finally { redirecting.close(); other.close(); }
+});

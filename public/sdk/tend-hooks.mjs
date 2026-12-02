@@ -184,6 +184,7 @@ async function tend(cfg, p, body, headers = {}) {
     headers: { authorization: `Bearer ${cfg.key}`, ...(body && { "content-type": "application/json" }), ...headers },
     body: body && JSON.stringify(body),
     signal: AbortSignal.timeout(10_000),
+    redirect: "error", // the key goes only to the address in the key file: a redirect (even to https) is refused, on every Node version
   });
   return { status: res.status, body: await res.json().catch(() => ({})) };
 }
