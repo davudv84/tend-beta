@@ -1194,6 +1194,35 @@ export const de: Dict = {
       verdicts: { allow: "Erlauben", ask: "Sie fragen", never: "Nie" },
       diagram: "Ihr Agent fragt zuerst TEND. TEND erlaubt die Aktion, fragt Sie oder lehnt sie ab, und erst dann läuft das Werkzeug.",
     },
+    // Die funktionierende Freigabe-Konsole oben auf der Startseite (components/marketing/home/inbox.tsx). Beispieldaten, als solche gekennzeichnet.
+    inbox: {
+      label: "Freigaben",
+      sample: "Beispiel-Arbeitsbereich",
+      waiting: (n: number) => (n ? `${n} warten` : "Keine wartet"),
+      next: "Als Nächstes",
+      activity: "Aktivität",
+      ran: "Einmal ausgeführt",
+      notAllowed: "Nicht erlaubt",
+      byRule: "Von einer Regel blockiert",
+      byYou: "Von Ihnen entschieden",
+      empty: "Gerade braucht nichts Ihre Antwort.",
+      reset: "Beispiel neu starten",
+      try: "Beantworten Sie die Anfrage. Nichts davon erreicht einen echten Agenten.",
+      chain: "Jede Zeile trägt einen Hash der Zeile davor; wer eine ändert, bricht die Kette.",
+      why: { shell: "Befehle mit „git push“ warten auf eine Person", refund: "Aufrufe von „issue_refund“ über „refund“ warten auf eine Person", email: "Aufrufe von „send_email“ über „send“ warten auf eine Person" },
+    },
+    // Die Entscheidungen als Kontobuch (components/marketing/home/ledger.tsx).
+    ledger: {
+      title: "Jede Aktion trifft zuerst auf eine Regel.",
+      body: "Legen Sie pro Aktion fest, was ein Agent allein tun darf. TEND wendet diese Wahl an, bevor das Werkzeug läuft.",
+      rows: {
+        allow: ["Erlauben", "Läuft sofort und wird protokolliert.", "Notizen auflisten"],
+        ask: ["Erst fragen", "Wartet mit ihrem genauen Text, bis eine Person sie einmal erlaubt oder ablehnt.", "Eine Rechnung bezahlen"],
+        never: ["Nie", "Abgelehnt, bevor sie das Werkzeug erreicht.", "Einen Test-Ping senden"],
+      } as Record<"allow" | "ask" | "never", [string, string, string]>,
+      example: "Im Beispiel",
+      link: "So funktionieren Regeln",
+    },
     control: {
       title: "Was Sie steuern.",
       items: {

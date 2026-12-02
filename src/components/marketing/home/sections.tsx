@@ -47,7 +47,7 @@ function Head({ id, title, body, center, className }: { id: string; title: strin
 }
 
 /** The one link style of the homepage's sections: words and an arrow that moves a little on hover. */
-function TextLink({ href, children, className }: { href: string; children: React.ReactNode; className?: string }) {
+export function TextLink({ href, children, className }: { href: string; children: React.ReactNode; className?: string }) {
   return (
     <Link href={href} className={cn("group inline-flex min-h-11 items-center gap-1.5 rounded-sm text-[15px] font-medium text-foreground/85 outline-none transition-colors hover:text-foreground", className)}>
       {children}<ArrowRightIcon className="size-3.5 transition-transform duration-300 ease-[var(--ease-out)] group-hover:translate-x-1" strokeWidth={2} aria-hidden />
@@ -56,7 +56,7 @@ function TextLink({ href, children, className }: { href: string; children: React
 }
 
 /** A real screen of the app (dark theme), cropped to `crop` and filling a frame of the given aspect. */
-function ScreenCrop({ name, crop, aspect, alt, sizes, className }: { name: ScreenName; crop: Crop; aspect: number; alt: string; sizes: string; className?: string }) {
+export function ScreenCrop({ name, crop, aspect, alt, sizes, className }: { name: ScreenName; crop: Crop; aspect: number; alt: string; sizes: string; className?: string }) {
   const set = darkSet(name);
   const [l, t, w, h] = place(name, crop, aspect).img;
   return (

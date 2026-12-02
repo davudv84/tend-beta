@@ -827,3 +827,13 @@
 @media (prefers-reduced-motion: reduce) {
   .mk .mk-flow-dot { animation: none; left: calc(50% - 3px); top: calc(50% - 3px); }
 }
+
+/* The homepage's approvals console (home/inbox.tsx): a request rises in once; a row the visitor just wrote settles from mint to the log's
+   own ground. Content is visible by default; under reduced motion nothing moves. */
+@keyframes ib-rise { from { opacity: 0; transform: translateY(10px); filter: blur(2px); } }
+@keyframes ib-fresh { from { background-color: rgb(169 194 160 / 0.14); } to { background-color: transparent; } }
+.mk .ib-rise { animation: ib-rise 0.42s cubic-bezier(0.16, 1, 0.3, 1) both; }
+.mk .ib-fresh { animation: ib-fresh 1.6s cubic-bezier(0.16, 1, 0.3, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .mk .ib-rise, .mk .ib-fresh { animation: none; }
+}

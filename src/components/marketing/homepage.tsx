@@ -1,13 +1,14 @@
 "use client";
 
-import { Passage } from "./home/passage";
-import { Closing, Control, ProductView, Why, Works } from "./home/sections";
+import { InboxHero } from "./home/inbox";
+import { Ledger } from "./home/ledger";
+import { Closing, Control, Works } from "./home/sections";
 import { SiteFrame } from "./site-frame";
 import type { HomeImages } from "./types";
 
 /**
- * The public homepage, one idea per section: the hero and TEND in four steps (a scroll-driven 3D scene of real screens); why it exists;
- * what you control; the moment that matters in the real app; what it works with; and the last word.
+ * The public homepage, built as TEND's approvals queue at work: the visitor answers sample requests in the app's own request card and
+ * watches the log write itself; then the three verdicts as a ledger; what you control; what it works with; and the last word.
  * Every word comes from the dictionary, so the language switch changes it in place. The site's look is scoped under `.mk`
  * (globals.css); an app screen inside it gets the app's dark tokens under `.mk .ui-next[data-theme="dark"]`.
  */
@@ -15,10 +16,9 @@ import type { HomeImages } from "./types";
 export function Homepage({ accounts, demo, images, fontClass }: { accounts: boolean; demo: boolean; images: HomeImages; fontClass: string }) {
   return (
     <SiteFrame accounts={accounts} images={images} fontClass={fontClass}>
-      <Passage accounts={accounts} demo={demo} />
-      <Why />
+      <InboxHero accounts={accounts} demo={demo} />
+      <Ledger />
       <Control />
-      <ProductView />
       <Works />
       <Closing accounts={accounts} demo={demo} />
     </SiteFrame>

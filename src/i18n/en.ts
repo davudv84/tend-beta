@@ -1208,6 +1208,35 @@ export const en = {
       verdicts: { allow: "Allow", ask: "Ask you", never: "Never" },
       diagram: "Your agent asks TEND first. TEND allows the action, asks you, or refuses it, and only then does the tool run.",
     },
+    // The working approvals console at the top of the homepage (components/marketing/home/inbox.tsx). Sample data, labelled as such.
+    inbox: {
+      label: "Approvals",
+      sample: "Sample workspace",
+      waiting: (n: number) => (n ? `${n} waiting` : "None waiting"),
+      next: "Up next",
+      activity: "Activity",
+      ran: "Ran once",
+      notAllowed: "Not allowed",
+      byRule: "Blocked by a rule",
+      byYou: "Decided by you",
+      empty: "Nothing needs you right now.",
+      reset: "Start the sample again",
+      try: "Answer the request. Nothing here reaches a real agent.",
+      chain: "Each row carries a hash of the row before it, so changing one breaks the chain.",
+      why: { shell: "Commands containing “git push” wait for a person", refund: "Calls to “issue_refund” through “refund” wait for a person", email: "Calls to “send_email” through “send” wait for a person" },
+    },
+    // The verdicts, as a ledger (components/marketing/home/ledger.tsx).
+    ledger: {
+      title: "Every action meets a rule first.",
+      body: "For each action, choose what an agent may do on its own. TEND applies that choice before the tool runs.",
+      rows: {
+        allow: ["Allow", "Runs straight away, and is recorded.", "List notes"],
+        ask: ["Ask me first", "Waits with its exact text until a person allows it once or declines it.", "Pay an invoice"],
+        never: ["Never", "Refused before it reaches the tool.", "Send a test ping"],
+      } as Record<"allow" | "ask" | "never", [string, string, string]>,
+      example: "In the sample",
+      link: "How rules work",
+    },
     control: {
       title: "What you control.",
       items: {
