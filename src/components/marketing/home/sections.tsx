@@ -14,6 +14,7 @@ import { HeroBackdrop } from "../hero-backdrop";
 import { Band, Container, PrimaryLink, QuietLink } from "../kit";
 import { Reveal } from "../reveal";
 import { darkSet, place, type Crop, type ScreenName } from "./screens";
+import { Stage, type ShowcaseKey } from "./showcase";
 
 /**
  * The homepage after the passage, one idea per section: why TEND exists, what you control, the moment that matters in the real app,
@@ -120,14 +121,13 @@ function Flow() {
 
 // ——— What you control ———
 
-type ControlKey = "agents" | "rules" | "activity" | "checks" | "integrations";
-/** The first three are the controls; the last two are the same neighbours as on the rest of the site. */
-const CONTROL: { key: ControlKey; shot: ScreenName; crop: Crop; href: string }[] = [
-  { key: "agents", shot: "agents", crop: [19.5, 16, 33], href: "/product/agents" },
-  { key: "rules", shot: "policies-edit", crop: [2, 32.5, 46], href: "/product/rules" },
-  { key: "activity", shot: "activity", crop: [28.5, 43.6, 41], href: "/product/activity" },
-  { key: "checks", shot: "checks", crop: [19, 10, 50], href: "/product/checks" },
-  { key: "integrations", shot: "integrations", crop: [27, 10, 45], href: "/verification-report" },
+/** The five cards, in the order of the story: who can act, what they may do, what waits for you, what happened, what TEND can confirm. */
+const CONTROL: { key: ShowcaseKey; href: string }[] = [
+  { key: "agents", href: "/product/agents" },
+  { key: "rules", href: "/product/rules" },
+  { key: "approvals", href: "/product/approvals" },
+  { key: "activity", href: "/product/activity" },
+  { key: "checks", href: "/product/checks" },
 ];
 
 /** How fast the row drifts by itself, in pixels a second (as on the rest of the site). */
@@ -141,15 +141,16 @@ const COPIES = 4;
  * leaves them, which nobody can see because the copies are identical. It drifts slowly to the left by itself and stops while the pointer
  * or the focus is on it, for a moment after anyone scrolls it, when it is off screen, and for good under reduced motion. Swipe, trackpad,
  * the arrows and the arrow keys all work, in both directions. Only the second copy is in the tab order and the accessibility tree.
- * shortcut: one copy (five cards, about 2100px) must be at least half a window wide; add copies if cards are removed or windows exceed ~4000px.
+ * shortcut: one copy (five cards, about 2900px) must be at least half a window wide; add copies if cards are removed or windows exceed ~5000px. No drag momentum.
  */
 export function Control() {
   const t = useT();
   const c = t.land.control;
   const e = t.front.everything;
   const alts = t.land.passage.alts;
-  const alt = { agents: t.front.shots.agents, rules: alts.rules, activity: alts.activity, checks: t.front.shots.checks, integrations: t.front.shots.integrations };
-  const copy = (k: ControlKey): [string, string] => (k === "checks" || k === "integrations" ? e.cards[k] : c.items[k]);
+  const shots = t.front.shots;
+  // One alt text per card, on the layer that is the card's main screen (the others repeat or support it).
+  const alt: Record<ShowcaseKey, string> = { agents: shots.agents, rules: alts.rules, approvals: shots["step-ask"], activity: alts.activity, checks: shots.checks };
   const strip = useRef<HTMLUListElement>(null);
   useEffect(() => {
     const el = strip.current;
@@ -174,6 +175,21 @@ export function Control() {
     const release = () => { held = false; };
     const on = [["pointerenter", hold], ["pointerleave", release], ["focusin", hold], ["focusout", release]] as const;
     for (const [name, fn] of on) el.addEventListener(name, fn);
+    // Drag with a mouse, as a finger drags on a phone (touch and trackpad already scroll natively). A drag past a few pixels is not a click.
+    let from: { x: number; left: number } | null = null, dragged = false;
+    const down = (ev: PointerEvent) => { if (ev.pointerType === "mouse" && ev.button === 0) { from = { x: ev.clientX, left: el.scrollLeft }; dragged = false; } };
+    const move = (ev: PointerEvent) => {
+      if (!from) return;
+      if (!dragged && Math.abs(ev.clientX - from.x) > 4) { dragged = true; el.setPointerCapture(ev.pointerId); el.dataset.drag = ""; }
+      if (dragged) el.scrollLeft = from.left - (ev.clientX - from.x);
+    };
+    const up = () => { from = null; delete el.dataset.drag; };
+    const noClick = (ev: MouseEvent) => { if (dragged) { ev.preventDefault(); ev.stopPropagation(); dragged = false; } };
+    el.addEventListener("pointerdown", down);
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+    el.addEventListener("click", noClick, true);
     const io = new IntersectionObserver(([x]) => { visible = x.isIntersecting; });
     io.observe(el);
     const tick = (now: number) => {
@@ -197,13 +213,18 @@ export function Control() {
       removeEventListener("resize", home);
       el.removeEventListener("scroll", onScroll);
       for (const [name, fn] of on) el.removeEventListener(name, fn);
+      el.removeEventListener("pointerdown", down);
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      el.removeEventListener("click", noClick, true);
     };
   }, []);
   const move = (dir: 1 | -1) => {
     const el = strip.current;
     const card = el?.querySelector("li");
     if (!el || !card) return;
-    el.scrollBy({ left: dir * (card.getBoundingClientRect().width + 16), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    el.scrollBy({ left: dir * (card.getBoundingClientRect().width + parseFloat(getComputedStyle(el).columnGap)), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   };
   const arrow = "mk-press grid size-11 place-items-center rounded-full border border-white/[0.14] text-foreground/80 outline-none hover:bg-white/[0.06]";
   // The row starts where the page's text starts and runs to the window's edge on both sides.
@@ -222,15 +243,13 @@ export function Control() {
           </div>
         </Container>
         {/* Focusable so the arrow keys scroll it. The strip scrolls inside its own box, so the page never gains a horizontal scrollbar. */}
-        <ul ref={strip} tabIndex={0} aria-label={c.title} className={cn("mk-strip mt-12 flex gap-4 overflow-x-auto pb-2 focus-visible:!outline-offset-[-2px] md:mt-16", gutter)}>
-          {Array.from({ length: COPIES }, (_, ci) => CONTROL.map(({ key, shot, crop, href }) => (
-            <li key={`${ci}-${key}`} aria-hidden={ci !== 1 || undefined} inert={ci !== 1} className="w-[82vw] max-w-[400px] shrink-0 sm:w-[400px]">
-              <div className="rounded-2xl border border-white/[0.09] bg-[#1a1a1a] p-1.5 shadow-[0_30px_60px_-34px_rgb(0_0_0/0.9)]">
-                <ScreenCrop name={shot} crop={crop} aspect={4 / 3} alt={ci === 1 ? alt[key] : ""} sizes="(min-width: 640px) 400px, 82vw" className="rounded-[11px]" />
-              </div>
-              <h3 className="mt-6 text-[20px] font-medium tracking-[-0.015em]">{copy(key)[0]}</h3>
-              <p className="mt-2 max-w-[36ch] text-[15.5px] leading-[1.55] text-foreground/65">{copy(key)[1]}</p>
-              <TextLink href={href} className="mt-3">{key === "integrations" ? t.land.works.report : t.front.product[key].name}</TextLink>
+        <ul ref={strip} tabIndex={0} aria-label={c.title} className={cn("mk-strip mt-12 flex cursor-grab gap-5 overflow-x-auto pb-2 select-none focus-visible:!outline-offset-[-2px] data-[drag]:cursor-grabbing md:mt-16", gutter)}>
+          {Array.from({ length: COPIES }, (_, ci) => CONTROL.map(({ key, href }) => (
+            <li key={`${ci}-${key}`} aria-hidden={ci !== 1 || undefined} inert={ci !== 1} className="w-[84vw] max-w-[560px] shrink-0">
+              <Stage name={key} alt={ci === 1 ? alt[key] : ""} />
+              <h3 className="mt-7 text-[22px] font-medium tracking-[-0.02em]">{c.items[key][0]}</h3>
+              <p className="mt-2 max-w-[42ch] text-[16px] leading-[1.55] text-foreground/65">{c.items[key][1]}</p>
+              <TextLink href={href} className="mt-3">{t.front.product[key].name}</TextLink>
             </li>
           )))}
         </ul>

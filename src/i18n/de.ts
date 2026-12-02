@@ -1199,8 +1199,10 @@ export const de: Dict = {
       items: {
         agents: ["Wer handeln darf", "Jeder Agent bekommt einen eigenen Schlüssel. Widerrufen Sie einen, die anderen arbeiten weiter."],
         rules: ["Was er tun darf", "Erlauben, erst fragen oder nie, pro Aktion, mit Bedingungen an die Argumente."],
+        approvals: ["Was auf Sie wartet", "Eine angehaltene Anfrage zeigt ihren genauen Text. Erlauben Sie sie einmal oder lehnen Sie sie ab."],
         activity: ["Was wirklich geschah", "Anfragen, Entscheidungen und Ergebnisse in einem nur anfügbaren Protokoll, jeder Eintrag per Hash mit dem vorigen verkettet."],
-      } as Record<"agents" | "rules" | "activity", [string, string]>,
+        checks: ["Was TEND bestätigen kann", "Verifiziert, Gefährdet oder Nicht verifiziert, ein Punkt nach dem anderen. Keine Sicherheitsbewertung."],
+      } as Record<"agents" | "rules" | "approvals" | "activity" | "checks", [string, string]>,
     },
     view: {
       title: "Die Anfrage wartet. Sie entscheiden.",

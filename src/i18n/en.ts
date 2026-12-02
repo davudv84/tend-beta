@@ -1213,8 +1213,10 @@ export const en = {
       items: {
         agents: ["Who can act", "Each agent gets its own key. Revoke one and the others keep working."],
         rules: ["What it may do", "Allow, ask first or never, per action, with conditions on the arguments."],
+        approvals: ["What waits for you", "A held request shows its exact text. Allow it once, or decline it."],
         activity: ["What actually happened", "Requests, decisions and outcomes in an append-only log, each entry hash-chained to the one before."],
-      } as Record<"agents" | "rules" | "activity", [string, string]>,
+        checks: ["What TEND can confirm", "Verified, At Risk or Not Verified, one claim at a time. Not a security rating."],
+      } as Record<"agents" | "rules" | "approvals" | "activity" | "checks", [string, string]>,
     },
     view: {
       title: "The request waits. You decide.",
