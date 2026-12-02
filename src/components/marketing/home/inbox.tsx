@@ -125,7 +125,7 @@ function Inbox() {
           <div className="relative isolate" style={{ paddingBottom: `${Math.min(queue.length - 1, 2) * 9}px` }}>
           {/* The requests still waiting, as the edges of the cards stacked behind this one. */}
           {queue.slice(1, 3).map((q, i) => (
-            <div key={q.id} aria-hidden className="absolute inset-x-0 rounded-[18px] border border-border bg-surface" style={{ top: `${(i + 1) * 9}px`, bottom: 0, marginInline: `${(i + 1) * 14}px`, opacity: 1 - (i + 1) * 0.28, zIndex: -1 - i }} />
+            <div key={q.id} aria-hidden className="absolute inset-x-0 rounded-[18px] border border-border bg-surface" style={{ top: 0, bottom: `${(Math.min(queue.length - 1, 2) - 1 - i) * 9}px`, marginInline: `${(i + 1) * 14}px`, opacity: 1 - (i + 1) * 0.28, zIndex: -1 - i }} />
           ))}
           <div key={current.id} className="ib-rise relative">
             <RequestCardView

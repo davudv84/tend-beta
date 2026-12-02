@@ -1,0 +1,450 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-02T16:38:41.531547+00:00",
+  "title": "Design System: TEND",
+  "extensions": {
+    "colorMeta": {
+      "mint": {
+        "role": "primary",
+        "displayName": "Ledger Mint",
+        "tonalRamp": [
+          "#14261d",
+          "#1f3a2d",
+          "#2b5240",
+          "#3a6e56",
+          "#4b9373",
+          "#5fb892",
+          "#93d0b4",
+          "#cdeadc"
+        ]
+      },
+      "mint-decision": {
+        "role": "primary",
+        "displayName": "Decision Mint",
+        "tonalRamp": [
+          "#16241e",
+          "#233a30",
+          "#335245",
+          "#476e5d",
+          "#6a9a84",
+          "#8dbba5",
+          "#b4d4c4",
+          "#dcebe3"
+        ]
+      },
+      "amber": {
+        "role": "secondary",
+        "displayName": "Ask Amber",
+        "tonalRamp": [
+          "#2a1f10",
+          "#44321a",
+          "#654b27",
+          "#8a6735",
+          "#b48745",
+          "#d9a55b",
+          "#e8c591",
+          "#f5e4c9"
+        ]
+      },
+      "clay": {
+        "role": "secondary",
+        "displayName": "Never Clay",
+        "tonalRamp": [
+          "#2a1712",
+          "#45261e",
+          "#66382c",
+          "#8c4c3c",
+          "#b46651",
+          "#d9806a",
+          "#e8ab9b",
+          "#f5d8d0"
+        ]
+      },
+      "ground-deep": {
+        "role": "neutral",
+        "displayName": "Deep Ground",
+        "tonalRamp": [
+          "#131313",
+          "#181818",
+          "#1d1d1d",
+          "#242424",
+          "#3a3a3a",
+          "#8c8c8c",
+          "#a3a3a3",
+          "#ededed"
+        ]
+      },
+      "ground-base": {
+        "role": "neutral",
+        "displayName": "Base Ground",
+        "tonalRamp": [
+          "#131313",
+          "#181818",
+          "#1d1d1d",
+          "#242424",
+          "#3a3a3a",
+          "#8c8c8c",
+          "#a3a3a3",
+          "#ededed"
+        ]
+      },
+      "ground-console": {
+        "role": "neutral",
+        "displayName": "Console Ground",
+        "tonalRamp": [
+          "#131313",
+          "#181818",
+          "#1d1d1d",
+          "#242424",
+          "#3a3a3a",
+          "#8c8c8c",
+          "#a3a3a3",
+          "#ededed"
+        ]
+      },
+      "ground-stage": {
+        "role": "neutral",
+        "displayName": "Stage Ground",
+        "tonalRamp": [
+          "#131313",
+          "#181818",
+          "#1d1d1d",
+          "#242424",
+          "#3a3a3a",
+          "#8c8c8c",
+          "#a3a3a3",
+          "#ededed"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Surface",
+        "tonalRamp": [
+          "#131313",
+          "#181818",
+          "#1d1d1d",
+          "#242424",
+          "#3a3a3a",
+          "#8c8c8c",
+          "#a3a3a3",
+          "#ededed"
+        ]
+      },
+      "surface-cell": {
+        "role": "neutral",
+        "displayName": "Cell",
+        "tonalRamp": [
+          "#131313",
+          "#181818",
+          "#1d1d1d",
+          "#242424",
+          "#3a3a3a",
+          "#8c8c8c",
+          "#a3a3a3",
+          "#ededed"
+        ]
+      },
+      "raised": {
+        "role": "neutral",
+        "displayName": "Raised",
+        "tonalRamp": [
+          "#131313",
+          "#181818",
+          "#1d1d1d",
+          "#242424",
+          "#3a3a3a",
+          "#8c8c8c",
+          "#a3a3a3",
+          "#ededed"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "tonalRamp": [
+          "#131313",
+          "#181818",
+          "#1d1d1d",
+          "#242424",
+          "#3a3a3a",
+          "#8c8c8c",
+          "#a3a3a3",
+          "#ededed"
+        ]
+      },
+      "ink-muted": {
+        "role": "neutral",
+        "displayName": "Muted Ink",
+        "tonalRamp": [
+          "#131313",
+          "#181818",
+          "#1d1d1d",
+          "#242424",
+          "#3a3a3a",
+          "#8c8c8c",
+          "#a3a3a3",
+          "#ededed"
+        ]
+      },
+      "app-ground": {
+        "role": "neutral",
+        "displayName": "App Dark Ground",
+        "tonalRamp": [
+          "#0f0e0d",
+          "#131211",
+          "#1a1917",
+          "#211f1c",
+          "#3a3733",
+          "#8f887b",
+          "#a9a296",
+          "#ede8de"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Hero headline and closing; .mk-display (400, -0.045em, balanced)."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Section titles, max 15-17ch."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Product-strip card titles (22px) and ledger verdict words (24px)."
+      },
+      "card-heading": {
+        "displayName": "Card heading",
+        "purpose": "The request sentence in the app's request card (--text-heading)."
+      },
+      "lead": {
+        "displayName": "Lead",
+        "purpose": "Sentence under a headline, 17px to 18-19px at md, white at 65-75%."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Captions and list text, 15-16px."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Console headers, group labels, meta; sentence case."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "Commands, IDs, hashes, terminal lines (Geist Mono)."
+      }
+    },
+    "shadows": [
+      {
+        "name": "console",
+        "value": "0 40px 90px -40px rgb(0 0 0 / 0.95), 0 12px 28px -14px rgb(0 0 0 / 0.6)",
+        "purpose": "The approvals console."
+      },
+      {
+        "name": "panel",
+        "value": "0 30px 80px -40px rgb(0 0 0 / 0.8)",
+        "purpose": "App panels and terminals."
+      },
+      {
+        "name": "float",
+        "value": "0 28px 56px -20px rgb(0 0 0 / 0.95), 0 8px 20px -8px rgb(0 0 0 / 0.7)",
+        "purpose": "A screenshot layered over another on a stage."
+      },
+      {
+        "name": "card-lift",
+        "value": "0 10px 24px -14px rgb(0 0 0 / 0.8)",
+        "purpose": "The request card inside the console."
+      },
+      {
+        "name": "stage",
+        "value": "0 40px 80px -48px rgb(0 0 0 / 0.9)",
+        "purpose": "Screenshot stages in the product strip."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "Default site easing (--ease-out): press, reveal, link arrows."
+      },
+      {
+        "name": "ease-rise",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Console request rise and row settle."
+      },
+      {
+        "name": "rise",
+        "value": "420ms; from opacity 0, translateY(10px), blur(2px)",
+        "purpose": "A request enters the console once (ib-rise)."
+      },
+      {
+        "name": "settle",
+        "value": "1.6s; background mint tint to transparent",
+        "purpose": "A row the visitor just wrote settles into the log (ib-fresh)."
+      },
+      {
+        "name": "reveal",
+        "value": "800ms; from opacity 0, translateY(16px)",
+        "purpose": "A block fades up once on scroll."
+      },
+      {
+        "name": "press",
+        "value": "160ms; scale(0.97)",
+        "purpose": "Every site control on press."
+      },
+      {
+        "name": "drift",
+        "value": "26px/s",
+        "purpose": "The product strip's slow auto-scroll; stops on hover, focus, scroll, offscreen, reduced motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "md",
+        "value": "768px"
+      },
+      {
+        "name": "lg",
+        "value": "1024px"
+      },
+      {
+        "name": "xl",
+        "value": "1280px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Pill",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one primary action: white pill with a chevron.",
+      "html": "<a class=\"ds-pill-primary\" href=\"#\">Create an account <svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"m9 18 6-6-6-6\"/></svg></a>",
+      "css": ".ds-pill-primary{display:inline-flex;align-items:center;gap:6px;height:44px;padding:0 20px;border-radius:9999px;background:#fff;color:#141414;font:500 15px/1 Geist,system-ui,sans-serif;text-decoration:none;transition:transform 160ms cubic-bezier(0.22,1,0.36,1),background-color 150ms}.ds-pill-primary svg{transition:transform 150ms}.ds-pill-primary:hover{background:#e6e6e6}.ds-pill-primary:hover svg{transform:translateX(2px)}.ds-pill-primary:active{transform:scale(0.97)}.ds-pill-primary:focus-visible{outline:2px solid #5fb892;outline-offset:2px}"
+    },
+    {
+      "name": "Quiet Pill",
+      "kind": "button",
+      "refersTo": "button-quiet",
+      "description": "The secondary action beside the white pill.",
+      "html": "<a class=\"ds-pill-quiet\" href=\"#\">How it works</a>",
+      "css": ".ds-pill-quiet{display:inline-flex;align-items:center;height:44px;padding:0 20px;border-radius:9999px;border:1px solid rgb(255 255 255/0.12);color:#ededed;background:transparent;font:500 15px/1 Geist,system-ui,sans-serif;text-decoration:none;transition:transform 160ms cubic-bezier(0.22,1,0.36,1),background-color 150ms}.ds-pill-quiet:hover{background:rgb(255 255 255/0.06)}.ds-pill-quiet:active{transform:scale(0.97)}.ds-pill-quiet:focus-visible{outline:2px solid #5fb892;outline-offset:2px}"
+    },
+    {
+      "name": "Decision Buttons",
+      "kind": "button",
+      "refersTo": "button-decision",
+      "description": "The app's Allow once / Don't allow pair, in the app's dark tokens.",
+      "html": "<div class=\"ds-decide\"><button class=\"ds-allow\">Allow once</button><button class=\"ds-deny\">Don't allow</button></div>",
+      "css": ".ds-decide{display:flex;gap:10px;background:#1a1917;padding:16px}.ds-allow,.ds-deny{height:44px;padding:0 24px;border-radius:9999px;font:500 15px/1 Geist,system-ui,sans-serif;cursor:pointer;transition:background-color 150ms}.ds-allow{background:#8dbba5;color:#0e1813;border:0}.ds-allow:hover{background:rgb(141 187 165/0.8)}.ds-deny{background:#211f1c;color:#ede8de;border:1px solid rgb(237 232 222/0.1)}.ds-deny:hover{background:#2a2824}.ds-allow:focus-visible,.ds-deny:focus-visible{outline:2px solid #8dbba5;outline-offset:2px}"
+    },
+    {
+      "name": "Text Link",
+      "kind": "custom",
+      "description": "The one link style of section ends: words and an arrow.",
+      "html": "<a class=\"ds-textlink\" href=\"#\">How rules work <svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"M5 12h14M12 5l7 7-7 7\"/></svg></a>",
+      "css": ".ds-textlink{display:inline-flex;align-items:center;gap:6px;min-height:44px;color:rgb(237 237 237/0.85);font:500 15px/1 Geist,system-ui,sans-serif;text-decoration:none;transition:color 150ms}.ds-textlink svg{transition:transform 300ms cubic-bezier(0.22,1,0.36,1)}.ds-textlink:hover{color:#ededed}.ds-textlink:hover svg{transform:translateX(4px)}.ds-textlink:focus-visible{outline:2px solid #5fb892;outline-offset:2px}"
+    },
+    {
+      "name": "Outcome Chip",
+      "kind": "chip",
+      "description": "A status said as a word with a dot beside it.",
+      "html": "<span class=\"ds-outcome ds-ran\"><i></i>Ran once</span> <span class=\"ds-outcome ds-blocked\"><i></i>Blocked by a rule</span> <span class=\"ds-outcome ds-declined\"><i></i>Not allowed</span>",
+      "css": ".ds-outcome{display:inline-flex;align-items:center;gap:6px;font:400 12.5px/1 Geist,system-ui,sans-serif;color:rgb(237 237 237/0.55)}.ds-outcome i{width:6px;height:6px;border-radius:9999px;display:inline-block}.ds-ran{color:#5fb892}.ds-ran i{background:#5fb892}.ds-blocked i{background:rgb(217 128 104/0.8)}.ds-declined i{background:rgb(255 255 255/0.35)}"
+    },
+    {
+      "name": "Planned Chip",
+      "kind": "chip",
+      "refersTo": "chip-planned",
+      "description": "An integration not yet verified: dashed hairline pill.",
+      "html": "<span class=\"ds-planned\">Aider</span>",
+      "css": ".ds-planned{display:inline-block;padding:4px 12px;border-radius:9999px;border:1px dashed rgb(255 255 255/0.16);color:rgb(237 237 237/0.65);font:400 13.5px/1.4 Geist,system-ui,sans-serif}"
+    },
+    {
+      "name": "Approvals Console",
+      "kind": "card",
+      "refersTo": "console",
+      "description": "Signature: the working inbox with a request card and a hash-chained Activity strip.",
+      "html": "<div class=\"ds-console\"><div class=\"ds-console-head\"><span>Approvals</span><span>Sample workspace · 3 waiting</span></div><div class=\"ds-console-body\"><article class=\"ds-req\"><p class=\"ds-req-kind\">Runs something on your computer</p><h3>Claude Code wants to run a command</h3><blockquote>git push origin feature/discount-codes</blockquote></article></div><ol class=\"ds-log\"><li><span>19:02</span><span>Draft a reply to ticket #9921</span><span class=\"ds-ok\">Ran once</span><code>#a3f91c0</code></li></ol></div>",
+      "css": ".ds-console{max-width:640px;border-radius:24px;border:1px solid rgb(255 255 255/0.09);background:#141414;color:#ededed;overflow:hidden;box-shadow:0 40px 90px -40px rgb(0 0 0/0.95),0 12px 28px -14px rgb(0 0 0/0.6);font-family:Geist,system-ui,sans-serif}.ds-console-head{display:flex;justify-content:space-between;padding:14px 20px;border-bottom:1px solid rgb(255 255 255/0.07);font-size:13px}.ds-console-head span+span{color:rgb(237 237 237/0.55)}.ds-console-body{padding:12px}.ds-req{border-radius:18px;border:1px solid rgb(237 232 222/0.1);background:#1a1917;color:#ede8de;padding:24px;box-shadow:0 10px 24px -14px rgb(0 0 0/0.8)}.ds-req-kind{margin:0;font-size:13px;font-weight:500}.ds-req h3{margin:8px 0 0;font-size:1.25rem;font-weight:600;letter-spacing:-0.02em}.ds-req blockquote{margin:16px 0 0;border-radius:16px;background:#0f0e0d;padding:16px 20px;font:14px/1.5 'Geist Mono',monospace}.ds-log{list-style:none;margin:0;padding:14px 20px 16px;border-top:1px solid rgb(255 255 255/0.07)}.ds-log li{display:grid;grid-template-columns:3.25rem 1fr auto 5.5rem;gap:12px;font-size:13px;padding:8px 0;animation:ds-fresh 1.6s cubic-bezier(0.16,1,0.3,1) both}.ds-log li span:first-child,.ds-log code{color:rgb(237 237 237/0.45)}.ds-log code{font:11.5px 'Geist Mono',monospace}.ds-ok{color:#5fb892}@keyframes ds-fresh{from{background-color:rgb(95 184 146/0.14)}to{background-color:transparent}}@media (prefers-reduced-motion:reduce){.ds-log li{animation:none}}"
+    },
+    {
+      "name": "Verdict Ledger Row",
+      "kind": "custom",
+      "description": "Signature: one verdict per row of one grid, dot and word in a fixed column.",
+      "html": "<dl class=\"ds-ledger\"><div><dt><i style=\"background:#5fb892\"></i>Allow</dt><dd>Runs straight away, and is recorded.</dd><dd class=\"ds-ex\">In the sample: <b>List notes</b></dd></div><div><dt><i style=\"background:#d9a55b\"></i>Ask me first</dt><dd>Waits with its exact text until a person allows it once or declines it.</dd><dd class=\"ds-ex\">In the sample: <b>Pay an invoice</b></dd></div></dl>",
+      "css": ".ds-ledger{margin:0;border-block:1px solid rgb(255 255 255/0.08);color:#ededed;font-family:Geist,system-ui,sans-serif;background:#131313}.ds-ledger>div{display:grid;grid-template-columns:14rem minmax(0,1fr) 16rem;gap:8px 40px;align-items:baseline;padding:32px 0;border-top:1px solid rgb(255 255 255/0.08)}.ds-ledger>div:first-child{border-top:0}.ds-ledger dt{display:flex;align-items:center;gap:12px;font-size:24px;font-weight:500;letter-spacing:-0.02em}.ds-ledger dt i{width:8px;height:8px;border-radius:9999px}.ds-ledger dd{margin:0;font-size:17px;line-height:1.55;color:rgb(237 237 237/0.75)}.ds-ledger .ds-ex{font-size:14px;text-align:right;color:rgb(237 237 237/0.5)}.ds-ledger b{font-weight:400;color:rgb(237 237 237/0.8)}"
+    },
+    {
+      "name": "Site Nav",
+      "kind": "nav",
+      "description": "Sticky blurred bar: quiet links, sign-in pill, white create pill.",
+      "html": "<nav class=\"ds-nav\"><b>TEND</b><span class=\"ds-nav-links\"><a href=\"#\">Product</a><a href=\"#\">Security</a><a href=\"#\">Docs</a></span><span class=\"ds-nav-cta\"><a class=\"ds-signin\" href=\"#\">Sign in</a><a class=\"ds-create\" href=\"#\">Create an account</a></span></nav>",
+      "css": ".ds-nav{display:flex;align-items:center;justify-content:space-between;gap:24px;height:64px;padding:0 32px;background:rgb(24 24 24/0.9);backdrop-filter:blur(12px);color:#ededed;font-family:Geist,system-ui,sans-serif}.ds-nav-links a{display:inline-flex;align-items:center;height:32px;padding:0 12px;border-radius:9999px;font-size:14px;color:rgb(237 237 237/0.8);text-decoration:none}.ds-nav-links a:hover{color:#ededed}.ds-nav-cta{display:flex;gap:6px}.ds-signin,.ds-create{display:inline-flex;align-items:center;height:32px;padding:0 14px;border-radius:9999px;font-size:13.5px;text-decoration:none}.ds-signin{border:1px solid rgb(255 255 255/0.12);color:rgb(237 237 237/0.9)}.ds-signin:hover{background:rgb(255 255 255/0.06)}.ds-create{background:#fff;color:#141414;font-weight:500}.ds-create:hover{background:#e6e6e6}.ds-nav a:focus-visible{outline:2px solid #5fb892;outline-offset:2px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Lit Ledger",
+    "overview": "TEND's public world is a dark, quiet room in which the product itself is the only thing lit. Two near-black grounds alternate section by section, type is white and set large, light and tight, and the proof is never drawn: it is the app's own request card, Activity log and screenshots, shown in the app's own dark tokens inside the site. Everything that is measured sits on one grid and is separated by hairlines rather than boxes.\n\nColour is held back until something is decided. One family of muted mint marks the decision: the \"Allow once\" answer, a row that ran, a verified integration, the chain mark. Amber and clay appear only beside a word, as the ask and never verdicts. Depth is soft and deep (long low-opacity drop shadows under floating panels, a faint wash of light from above), never glossy.\n\nMotion is sparse and causal: a request rises in once, a decision settles, the strip of product cards drifts slowly. Under reduced motion everything is instant.",
+    "keyCharacteristics": [
+      "Two alternating near-black grounds (#181818 / #131313) instead of rules between sections.",
+      "Real product screens in the app's own dark theme, framed by 1px white hairlines at 8–9% opacity.",
+      "Large light sans headlines (weight 400, -0.045em) over 65–75% white running text.",
+      "One muted mint for the decision; status always said in a word with a dot beside it.",
+      "White pill as the single primary action; a hairline pill beside it."
+    ],
+    "rules": [
+      {
+        "name": "The Decision Is the Colour Rule",
+        "body": "Mint appears where something was decided or proven (allowed, ran, verified, the mark). It never decorates a heading, background or section.",
+        "section": "colors"
+      },
+      {
+        "name": "The Word First Rule",
+        "body": "A verdict or outcome colour is always a small dot (6–8px) next to the word it means. Colour never carries a status alone.",
+        "section": "colors"
+      },
+      {
+        "name": "The Two Grounds Rule",
+        "body": "Sections alternate between #181818 and #131313; a hairline section border is the exception, not the separator.",
+        "section": "colors"
+      },
+      {
+        "name": "The Light Headline Rule",
+        "body": "Site headlines are weight 400 with -0.045em tracking and balanced wrapping; weight comes back (500–600) only for small titles and the app's own UI.",
+        "section": "typography"
+      },
+      {
+        "name": "The Sentence Case Rule",
+        "body": "No uppercase tracked labels and no small label above a heading; a section opens with its headline.",
+        "section": "typography"
+      },
+      {
+        "name": "The Lit Room Rule",
+        "body": "Light comes from above (a radial white wash at 3–9%), and the room darkens toward its corners. Nothing emits light of its own.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** show the product with its own components or screenshots in the app's dark tokens, labelled as a sample workspace.",
+      "**Do** alternate #181818 and #131313 between sections and keep 96–144px of vertical room.",
+      "**Do** keep mint for decisions and proof, and put every verdict colour beside its word as a 6–8px dot.",
+      "**Do** set headlines at weight 400, -0.045em, balanced, with running text at 65–75% white.",
+      "**Do** frame product in 1px hairlines (8–12% white) and float it with the long soft shadows above.",
+      "**Do** give every motion a reduced-motion path that is instant."
+    ],
+    "donts": [
+      "**Don't** draw or invent dashboards, logos, customers or endorsements; a neutral icon stands in where no brand mark exists.",
+      "**Don't** add uppercase tracked labels or kicker lines above headings.",
+      "**Don't** use mint, amber or clay as a section background or a heading colour; mint may only tint light, as the 5% wash on the hero and closing room's floor does.",
+      "**Don't** use neon or saturated accents; emphasis comes from size, weight and light from above.",
+      "**Don't** use the app's warm-dark tokens (#131211, #ede8de) for site chrome; they belong inside embedded app screens.",
+      "**Don't** use hard offset shadows or coloured shadows."
+    ]
+  }
+}
