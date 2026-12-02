@@ -10,8 +10,7 @@ import * as nodeUtil from "node:util";
 const parseEnv = (text) => nodeUtil.parseEnv(text); // a namespace import: a named one would crash at load time on an old Node, before the version check can explain it
 import { canConfine } from "./confine.mjs";
 import { serverPaths } from "./server-paths.mjs";
-
-const SERVER_ONLY = [/^TEND_GATEWAY_/, /^TEND_ADMIN_TOKEN$/, /^TEND_DATA_DIR$/, /^DATABASE_URL$/, /^POSTGRES_URL$/];
+import { directAccessVars } from "../examples/claude-agent/isolation.mjs";
 const mode = (p) => statSync(p).mode & 0o777;
 const loose = (p) => (mode(p) & 0o077) !== 0; // readable or writable by group or others
 
@@ -26,11 +25,11 @@ export function diagnose({ root, env = process.env, platform = process.platform,
   if (existsSync(localFile)) check(loose(localFile), `.env.local is readable by other accounts (mode ${mode(localFile).toString(8)}); it holds the admin token.`, "chmod 600 .env.local", ".env.local is private to your account (it holds the admin token).");
   if (existsSync(agentFile)) {
     check(loose(agentFile), `.env.agent is readable by other accounts (mode ${mode(agentFile).toString(8)}); it holds agent keys.`, "chmod 600 .env.agent", ".env.agent is private to your account.");
-    let names = [];
+    let parsed = {};
     try {
-      names = Object.keys(parseEnv(readFileSync(agentFile, "utf8")));
+      parsed = parseEnv(readFileSync(agentFile, "utf8"));
     } catch {}
-    const bad = names.filter((n) => SERVER_ONLY.some((re) => re.test(n)));
+    const bad = directAccessVars(parsed);
     if (bad.length) add("fail", `.env.agent holds server-only variables (${bad.join(", ")}). An agent must not have these.`, "Remove them from .env.agent; they belong in .env.local for the server.");
     else add("ok", ".env.agent holds no server-only variables.");
   } else add("info", ".env.agent does not exist yet.", "npm run agents:setup");
@@ -48,7 +47,7 @@ export function diagnose({ root, env = process.env, platform = process.platform,
   else add("warn", `OS confinement is not available on ${platform}. Run agents as a different OS user, or in a container that does not mount the repository, sandbox or database folders.`);
 
   // 4. This shell
-  const held = Object.keys(env).filter((k) => env[k] && SERVER_ONLY.some((re) => re.test(k)));
+  const held = directAccessVars(env);
   if (held.length) add("warn", `This shell exports server-only variables (${held.join(", ")}). An agent started from it refuses to run, and any process started here can read them. Anything the server was started with this way is also visible to other processes of yours through the process list.`, "unset them here; keep them in .env.local");
   else add("ok", "This shell holds no server-only variables.");
 

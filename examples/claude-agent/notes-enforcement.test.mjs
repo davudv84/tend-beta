@@ -10,7 +10,7 @@ import { memoryDb } from "../../src/server/db.ts";
 import { executeTool, requestExecution } from "../../src/server/gateway.ts";
 import { HttpError } from "../../src/server/http.ts";
 import { decide, getAgent, inbox, ingestEvents, registerAgent, setPolicy } from "../../src/server/repo.ts";
-import { assertNoDirectAccess, IsolationError } from "./isolation.mjs";
+import { assertNoDirectAccess, directAccessVars, IsolationError, SERVER_ONLY_NAMES } from "./isolation.mjs";
 import { NOTES_TOOLS, runNotesAgent, scriptedNotesModel } from "./notes-agent.mjs";
 
 const POLICY = [
@@ -80,12 +80,41 @@ test("the model can use exactly the three gateway notes tools and nothing else",
   assert.deepEqual(NOTES_TOOLS.map((t) => t.name), ["list_notes", "read_note", "write_note"]);
 });
 
-test("isolation preflight: gateway credentials and Tend server secrets in the agent's environment are refused, by name only", () => {
-  for (const k of ["TEND_GATEWAY_NOTES_DIR", "TEND_GATEWAY_PAYMENTS_KEY", "TEND_ADMIN_TOKEN", "TEND_DATA_DIR", "DATABASE_URL", "POSTGRES_URL"]) {
-    const secret = `secret-value-${k}`;
-    assert.throws(() => assertNoDirectAccess({ PATH: "/bin", [k]: secret }), (e) => e instanceof IsolationError && e.code === "direct_access" && e.message.includes(k) && !e.message.includes(secret));
+// Every variable that belongs to the Tend server. The check and this list are cross-checked, so a new server
+// secret cannot be added to one without the other: a missing name would let the agent hold it and still start.
+const SERVER_SECRETS = [
+  "TEND_GATEWAY_NOTES_DIR", "TEND_GATEWAY_PAYMENTS_KEY", "TEND_GATEWAY_SANDBOX_DIR",
+  "TEND_ADMIN_TOKEN", "TEND_ADMIN_TOTP_SECRET", "TEND_CONTEXT_KEY", "TEND_MFA_KEY", "TEND_DATA_DIR",
+  "DATABASE_URL", "DATABASE_MIGRATE_URL", "POSTGRES_URL", "POSTGRES_PRISMA_URL", "POSTGRES_URL_NON_POOLING",
+  "RESEND_API_KEY", "TEND_ALERT_WEBHOOK_URL", "TEND_VAPID_PRIVATE_KEY", "TEND_CF_ACCESS_CLIENT_SECRET",
+  "TEND_PROTECTION_BYPASS",
+];
+
+test("isolation preflight: every Tend server secret in the agent's environment is refused, by name only", () => {
+  for (const k of SERVER_SECRETS) {
+    const secret = `dummy-value-${k}`;
+    assert.throws(() => assertNoDirectAccess({ PATH: "/bin", [k]: secret }), (e) => e instanceof IsolationError && e.code === "direct_access" && e.message.includes(k) && !e.message.includes(secret), k);
   }
+  // Both directions: a secret added to the check must be tested here, and one tested here must be in the check.
+  for (const k of SERVER_ONLY_NAMES) assert.ok(SERVER_SECRETS.includes(k), `${k} is checked but not listed in this test`);
+  // An empty value counts as unset, and the agent's own variables are not server secrets.
+  assert.deepEqual(directAccessVars({ TEND_GATEWAY_NOTES_DIR: "", DATABASE_URL: "" }), []);
   assertNoDirectAccess({ PATH: "/bin", TEND_URL: "http://x", TEND_AGENT_KEY: "tend_sk_x", ANTHROPIC_API_KEY: "k", TEND_GATEWAY_NOTES_DIR: "" });
+});
+
+test("a run with no env argument checks process.env and refuses a server secret before Tend is contacted", async () => {
+  const s = await setup();
+  const saved = process.env.DATABASE_MIGRATE_URL;
+  process.env.DATABASE_MIGRATE_URL = "postgres://dummy:dummy@127.0.0.1:1/dummy";
+  try {
+    await assert.rejects(runNotesAgent({ model: modelOf(), tend: s.tend }), (e) => e.code === "direct_access" && e.message.includes("DATABASE_MIGRATE_URL") && !e.message.includes("dummy"));
+    assert.deepEqual(s.calls, []);
+    assert.deepEqual(s.files(), UNTOUCHED);
+  } finally {
+    if (saved === undefined) delete process.env.DATABASE_MIGRATE_URL;
+    else process.env.DATABASE_MIGRATE_URL = saved;
+    await close(s);
+  }
 });
 
 test("a run whose environment holds a gateway credential is refused before Tend is contacted", async () => {

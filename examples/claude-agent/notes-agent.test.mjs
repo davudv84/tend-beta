@@ -126,6 +126,7 @@ test("scripted organize-notes: after each human approval the agent continues and
       pollMs: 5,
       approvalTimeoutMs: 2_000,
       source: "scripted",
+      env: {},
       onPending: ({ authorizationId }) => decide(s.db, authorizationId, "approved"),
     });
     assert.equal(calls.length, NOTES_PLAN.flat().length);

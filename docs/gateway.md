@@ -83,9 +83,13 @@ Policy example: `{ "tool": "test_ping", "action": "ping", "effect": "approve" }`
 
 `examples/claude-agent/isolation.mjs` makes the agent side refuse to run (fail closed) when:
 
-- its own environment holds any `TEND_GATEWAY_*`, `TEND_ADMIN_TOKEN`, `TEND_DATA_DIR`, `DATABASE_URL` or `POSTGRES_URL`
-  (a gateway credential would let it skip the gateway; the admin token would let it approve its own requests). Only
-  variable names are reported. The CLI and the demo always run this check; `runNotesAgent({ env })` runs it when given `env`.
+- its own environment holds a server credential, key or data location: any `TEND_GATEWAY_*`, the admin token and its
+  second factor, the data directory, both database logins (`DATABASE_URL`, `DATABASE_MIGRATE_URL`, the `POSTGRES_*`
+  variants), the RLS context key, the MFA key, the mail, push and alert-webhook keys, and the Cloudflare/Vercel bypass
+  secrets. A gateway credential would let it skip the gateway; a database or context key would let it read or sign
+  around the tenant boundary; the admin token would let it approve its own requests. Only variable names are reported.
+  `runNotesAgent` and `startSession` check `process.env` by default; a caller that passes its own environment is
+  checked instead, and `env: {}` is an explicit statement that the caller already checked it.
 - Tend does not report the agent as `enforce` (`/api/v1/agent/inbox`). Server-side the gateway is enforced in every
   mode; `enforce` additionally makes Tend alert on any execution the agent reports without an authorization.
 
@@ -98,8 +102,9 @@ Do not read the above as universal enforcement.
 - **Shared host or volume.** If the agent process can read or write the notes directory by any route (same user, a
   mount, a container sharing the volume), it can skip Tend. The environment check sees variables, not file permissions.
   Run the agent as a different user or container with no access to that path.
-- **Library callers.** `runNotesAgent` called without `env` skips the credential check, and a different agent
-  that is not built on `gateway-client.mjs` is not covered at all.
+- **Library callers.** `runNotesAgent` and `startSession` check `process.env` by default, so a library caller is
+  covered too; a caller that passes `env: {}` has taken responsibility for the check itself. A different agent that
+  is not built on `gateway-client.mjs` is not covered at all.
 - **Policy `allow`.** An `allow` rule skips the human for that tool; the token is still single use and bound.
 - **The agent key is a bearer secret.** Anyone holding it can request, and under `allow` execute, gateway tools.
 - **Approver error, and one shared operator login.** A fooled approver approves what they read; approvals carry no
