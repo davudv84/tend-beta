@@ -53,10 +53,11 @@ export const MAX_TURNS = 8;
 
 /**
  * Connects to TEND and returns the one function a provider adapter calls.
- * `env` is the agent process's environment; it is refused if it holds anything meant for the TEND server.
+ * `env` is the agent process's environment; it is checked by default (`process.env`) and refused if it holds
+ * anything meant for the TEND server. Pass `env: {}` only when the caller has already checked it.
  */
-export async function startSession({ provider, model, tend, env, keyInfo, prompt, approvalTimeoutMs = 600_000, pollMs = 2_000, onPending, log = () => {} }) {
-  if (env) assertNoDirectAccess(env);
+export async function startSession({ provider, model, tend, env = process.env, keyInfo, prompt, approvalTimeoutMs = 600_000, pollMs = 2_000, onPending, log = () => {} }) {
+  assertNoDirectAccess(env);
   const inbox = await tend("/api/v1/agent/inbox").catch((e) => {
     // The first authenticated call is where a stale, rotated or foreign key shows up. Say what that means and what to do.
     if (e.status === 401 && keyInfo?.key) throw Object.assign(new Error(explainRejectedKey(keyInfo, provider.toLowerCase())), { status: 401, code: e.code });

@@ -86,11 +86,12 @@ const GATEWAY_TOOLS = new Set(NOTES_TOOLS.map((t) => t.name));
 /**
  * Runs one organize-notes task. `model` is either the real Messages API or scriptedNotesModel.
  * Every tool_use goes through the gateway client; unknown tool names are refused locally without I/O.
- * `env` is the agent process's environment: when given, the run is refused if it holds gateway credentials or Tend
- * server secrets (the CLI and the demo always pass it). The run is also refused unless Tend has the agent in enforce mode.
+ * `env` is the agent process's environment. It is checked by default (`process.env`) and the run is refused if it
+ * holds gateway credentials or Tend server secrets; pass `env: {}` only when the caller has already checked the
+ * agent's environment. The run is also refused unless Tend has the agent in enforce mode.
  */
-export async function runNotesAgent({ model, tend, prompt = NOTES_PROMPT, approvalTimeoutMs = 120_000, pollMs = 2_000, onPending, log = () => {}, source = "scripted", env }) {
-  if (env) assertNoDirectAccess(env);
+export async function runNotesAgent({ model, tend, prompt = NOTES_PROMPT, approvalTimeoutMs = 120_000, pollMs = 2_000, onPending, log = () => {}, source = "scripted", env = process.env }) {
+  assertNoDirectAccess(env);
   const inbox = await tend("/api/v1/agent/inbox");
   assertEnforced(inbox.config);
   if (!inbox.config.integrationEnabled || inbox.config.status === "paused") throw new Error("A human has paused or disabled this agent in Tend.");

@@ -17,6 +17,7 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { notesAnthropic, runNotesAgent, scriptedNotesModel } from "../examples/claude-agent/notes-agent.mjs";
+import { directAccessVars } from "../examples/claude-agent/isolation.mjs";
 import { tendHttp } from "../examples/claude-agent/agent.mjs";
 
 const scripted = process.argv.includes("--scripted");
@@ -57,7 +58,8 @@ const env = {
 delete env.NODE_ENV;
 // This process plays the agent too. Whatever the server needs is in `env` above; take it out of our own environment
 // so the agent side holds no credential to the notes directory, the database or the admin token (runNotesAgent checks).
-for (const k of Object.keys(process.env)) if (/^(TEND_GATEWAY_|TEND_ADMIN_TOKEN$|TEND_DATA_DIR$|DATABASE_URL$|POSTGRES_URL$)/.test(k)) delete process.env[k];
+// The same list the preflight refuses, so the two cannot drift apart.
+for (const k of directAccessVars(process.env)) delete process.env[k];
 
 // next dev so this isolated instance serves the current source, not a stale production build.
 const server = spawn("npx", ["next", "dev", "-p", String(PORT), "-H", "127.0.0.1"], { env, stdio: ["ignore", "pipe", "pipe"] });
