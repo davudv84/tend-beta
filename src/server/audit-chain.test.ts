@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { logCheckpoint, verifyAudit, type Checkpoint } from "./audit-chain.ts";
-import { json, route } from "./http.ts";
+import { afterResponse, json, route } from "./http.ts";
 import { allowEventRemoval, MIGRATIONS, memoryDb, pglite } from "./db.ts";
 import { seedDemo } from "./demo.ts";
 import { registerAgent, setPolicy } from "./repo.ts";
@@ -195,4 +195,56 @@ test("CP-4 through route(): the line is written after a request on an open datab
     assert.deepEqual([r.status, await r.json()], [200, { ok: 1 }], "the request is untouched");
     await db.close();
   } finally { console.warn = saved; g.__tendDb = undefined; fresh(); }
+});
+
+test("CP-5 the checkpoint is registered after the route's own after-response work, so a slow read cannot be ahead of it", async () => {
+  const saved = console.warn; const g = globalThis as { __tendDb?: unknown };
+  const order: string[] = [];
+  console.warn = () => {};
+  try {
+    fresh();
+    const real = await withHistory();
+    g.__tendDb = Promise.resolve({ ...real, get: async (sql: string, ...p: unknown[]) => { order.push("checkpoint read"); await new Promise((r) => setTimeout(r, 200)); return real.get(sql, ...p); } });
+    const handler = route(async () => { await afterResponse(async () => { order.push("mail"); }); return json({ ok: 1 }); });
+    await handler(new Request("http://tend.test/api/x"), {});
+    await new Promise((r) => setTimeout(r, 500));
+    assert.deepEqual(order.slice(0, 2), ["mail", "checkpoint read"]);
+    await real.close();
+  } finally { console.warn = saved; g.__tendDb = undefined; fresh(); }
+});
+
+test("CP-6 a new instance on an empty chain writes its line once events exist, within the hour; failed or empty attempts wait a minute, not every request", async () => {
+  fresh();
+  const real = await memoryDb();
+  let reads = 0, down = false;
+  const q = { ...real, get: (sql: string, ...p: unknown[]) => { reads++; return down ? Promise.reject(new Error("down")) : real.get(sql, ...p); } } as typeof real;
+  const t = Date.now();
+  assert.equal((await lines(q, t)).length, 0, "empty chain: no line");
+  const r1 = reads;
+  await lines(q, t + 10_000);
+  assert.equal(reads, r1, "no new read within the minute");
+  await registerAgent(real, { name: "A", model: "m", provider: "Custom" });
+  assert.equal((await lines(q, t + 61_000)).length, 1, "events now exist: the line comes within the same hour");
+  fresh(); down = true;
+  await assert.rejects(lines(q, t));
+  const r2 = reads;
+  await lines(q, t + 5_000).catch(() => {});
+  assert.equal(reads, r2, "a failed read is not retried on the next request");
+  await assert.rejects(lines(q, t + 61_000));
+  assert.ok(reads > r2, "but after the back-off");
+  await real.close();
+});
+
+test("CP-7 while the database is failing to open, requests queue one check a minute, not one each", async () => {
+  const saved = console.error; const g = globalThis as { __tendDb?: unknown };
+  let errors = 0;
+  console.error = () => { errors++; };
+  try {
+    fresh();
+    g.__tendDb = Promise.reject(new Error("cannot open")); (g.__tendDb as Promise<unknown>).catch(() => {});
+    const handler = route(async () => json({ ok: 1 }));
+    for (let i = 0; i < 5; i++) await handler(new Request("http://tend.test/api/x"), {});
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(errors, 1, "one failed background check, not five");
+  } finally { console.error = saved; g.__tendDb = undefined; fresh(); }
 });

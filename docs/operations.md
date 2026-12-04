@@ -89,7 +89,10 @@ to that point. Without a kept checkpoint a database owner can rewrite and re-cha
 The server also logs an `audit.checkpoint` line itself (at most hourly per instance, only after new events): take its four values from the log
 platform and pass them as `--checkpoint "firstSeq:firstHash:headSeq:head"`. Keep these lines under a retention and an access rule the database
 owner does not control, or they prove nothing against that owner. They say nothing about events after the line or about `auth_events`, and they
-are neither signed nor on write-once storage (not provided). Duplicate lines from several instances are normal.
+are neither signed nor on write-once storage (not provided). Duplicate lines from several instances are normal. Verify against
+every kept line, oldest first; only lines logged before a rewrite prove anything (a line after it certifies the forged chain), and lines that
+disagree are evidence. With an owner login, demo pruning moves `firstSeq` and older lines fail falsely (the production role cannot prune). `headSeq`
+shows the platform-wide event count, hour by hour, to anyone who reads the logs.
 
 ## Monitoring
 

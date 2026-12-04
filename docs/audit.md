@@ -95,6 +95,11 @@ adds nothing. What it does not give: it says nothing about events written after 
 is not signed and not written to write-once storage (both are separate decisions, not provided); an instance that never serves a request on an
 open database writes no line.
 
+How to use the lines: only lines logged **before** a rewrite prove anything; after a rewrite, a new line certifies the forged chain. Verify against
+**every** kept line, oldest first, and treat lines that disagree with each other, or that fail, as evidence. With an owner login (no restricted
+role) demo pruning moves `firstSeq`, so older lines then fail falsely; the production role cannot prune. Note also that `headSeq` tells anyone who
+reads the logs (the log vendor included) how many events the whole platform has written, hour by hour.
+
 ## When the outcome cannot be written
 
 Authorizing and acting are separate steps. `authorization.consumed` is written in the same transaction as the consume. The

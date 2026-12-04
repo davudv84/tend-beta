@@ -567,3 +567,55 @@ test("RLS-17 the audit checkpoint under the restricted login: in system context 
     assert.ok(!tenant || tenant.head !== full.head, "one tenant's view is not the global head: the system context is needed");
   } finally { await w.close(); }
 });
+
+test("RLS-18 the checkpoint through route() under the restricted login is the global head (system context), and as the owner a rewrite is caught that a bare walk passes", { skip }, async () => {
+  const { verifyAudit } = await import("./audit-chain.ts");
+  const { json, route } = await import("./http.ts");
+  const { createHash } = await import("node:crypto");
+  const w = await world();
+  const g = globalThis as { __tendDb?: unknown; __tendCp?: unknown };
+  const saved = console.warn; const out: string[] = [];
+  const u = new URL(URL_); u.pathname = `/${(await w.db.get<{ d: string }>("SELECT current_database() AS d"))!.d}`;
+  const owner = new pg.Client({ connectionString: u.toString() }); // the database owner (a superuser on this throwaway cluster)
+  const rechain = async (from: number) => {
+    const boundary = Number((await owner.query("SELECT value FROM meta WHERE key = 'events.chain.v2_after'")).rows[0]?.value ?? 0);
+    await owner.query("BEGIN"); await owner.query("SET LOCAL session_replication_role = replica");
+    let prev: string | null = null;
+    for (const r of (await owner.query("SELECT seq, id, agent_id, type, at, actor, data, hash FROM events WHERE hash IS NOT NULL ORDER BY seq")).rows) {
+      let h: string = r.hash;
+      if (Number(r.seq) >= from) { h = createHash("sha256").update(Number(r.seq) > boundary ? `${prev ?? ""}|${r.seq}|${r.id}|${r.agent_id}|${r.type}|${r.at}|${r.actor}|${r.data}` : `${prev ?? ""}|${r.id}|${r.agent_id}|${r.type}|${r.at}|${r.actor}|${r.data}`).digest("hex"); await owner.query("UPDATE events SET hash = $1 WHERE seq = $2", [h, r.seq]); }
+      prev = h;
+    }
+    await owner.query("COMMIT");
+  };
+  try {
+    await owner.connect();
+    for (let i = 0; i < 3; i++)
+      for (const [ws, key] of [["wa", w.A.apiKey], ["wb", w.B.apiKey]] as const)
+        await asTenant(ws, async () => { const a = (await agentByKey(w.db, key))!; await ingestEvents(w.db, a, [{ type: "task.started", data: { taskId: `t${i}`, title: ws } }]); });
+    const full = await asSystem(() => verifyAudit(w.db));
+    assert.ok(full.ok);
+    // a request of ONE tenant triggers the line: without asSystem in route() it would record only that tenant's head
+    console.warn = (l: string) => { out.push(String(l)); };
+    delete g.__tendCp; g.__tendDb = Promise.resolve(w.db);
+    await route(async () => { bindWorkspace("wa"); return json({ ok: 1 }); })(new Request("http://tend.test/api/x"), {});
+    await new Promise((r) => setTimeout(r, 500));
+    const line = JSON.parse(out.find((l) => l.includes('"audit.checkpoint"'))!);
+    assert.deepEqual([line.firstSeq, line.headSeq, line.head], [full.firstChained, full.headSeq, full.head], "the global head, not one tenant's");
+    const cp = { firstSeq: line.firstSeq, firstHash: line.firstHash, head: line.head, headSeq: line.headSeq };
+    // the drill as the owner: A2 rewrite a middle event and re-chain to the end, A4 delete a middle event and re-chain: a bare walk passes both
+    const mid = async () => { const rows = (await owner.query("SELECT seq FROM events WHERE hash IS NOT NULL ORDER BY seq")).rows; return rows[Math.floor(rows.length / 2)].seq; };
+    for (const attack of ["A2", "A4"]) {
+      const m = await mid();
+      await owner.query("BEGIN"); await owner.query("SET LOCAL session_replication_role = replica");
+      await owner.query(attack === "A2" ? "UPDATE events SET data = '{\"taskId\":\"forged\"}' WHERE seq = $1" : "DELETE FROM events WHERE seq = $1", [m]);
+      await owner.query("COMMIT");
+      await rechain(Number(m));
+      assert.equal((await asSystem(() => verifyAudit(w.db))).ok, true, `${attack}: a bare walk passes`);
+      assert.equal((await asSystem(() => verifyAudit(w.db, 2_000, cp))).ok, false, `${attack}: the logged line catches it`);
+    }
+  } finally {
+    console.warn = saved; g.__tendDb = undefined; delete g.__tendCp;
+    await owner.end().catch(() => {}); await w.close();
+  }
+});

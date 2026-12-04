@@ -83,19 +83,21 @@ export async function verifyAudit(q: Q, batch = 2_000, expected?: Checkpoint): P
 }
 
 const HOUR = 3_600_000;
-const cp = globalThis as { __tendCp?: { at: number; seq: number } };
+const cp = globalThis as { __tendCp?: { due: number; seq: number; tried: number } };
 /**
  * Writes the checkpoint to the log stream (a log drain keeps it where the database owner cannot rewrite it): one line, at most once an hour per
- * instance and only when events were written since the last one. Reads two rows by primary key (no walk): the oldest and the newest chained event.
+ * instance and only when events were written since the last one (after an attempt that wrote no line, whether it failed, found no events or no
+ * new ones, the next attempt waits a minute: a new instance on an empty chain writes its line soon, and nothing is retried on every request). Reads two rows by primary key (no walk): the oldest and the newest chained event.
  * Needs a cross-workspace read: the caller runs it in asSystem. Copy the values into `audit-verify --checkpoint "firstSeq:firstHash:headSeq:head"`.
  */
 export async function logCheckpoint(q: Q, now = Date.now(), out: (line: string) => void = console.warn) {
-  const st = (cp.__tendCp ??= { at: 0, seq: 0 });
-  if (now - st.at < HOUR) return;
-  st.at = now; // a failing read is not retried before the next hour
+  const st = (cp.__tendCp ??= { due: 0, seq: 0, tried: 0 });
+  if (now < st.due) return;
+  st.due = now + 60_000;
   const first = await q.get<Row>("SELECT seq, id, agent_id, type, at, actor, data, hash FROM events WHERE hash IS NOT NULL ORDER BY seq LIMIT 1");
   const head = await q.get<{ seq: number; hash: string }>("SELECT seq, hash FROM events WHERE hash IS NOT NULL ORDER BY seq DESC LIMIT 1");
   if (!first || !head || Number(head.seq) === st.seq) return;
   st.seq = Number(head.seq);
+  st.due = now + HOUR;
   out(JSON.stringify({ tend: "audit.checkpoint", firstSeq: Number(first.seq), firstHash: contentHash({ ...first, seq: Number(first.seq) }), headSeq: st.seq, head: head.hash, at: now }));
 }

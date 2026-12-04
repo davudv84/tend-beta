@@ -54,16 +54,25 @@ async function deliverQueued() {
   if (takePushDue() && config.vapid) await afterResponse(async () => (await import("./push.ts")).flushPush(await (await import("./db.ts")).getDb()));
 }
 
+/**
+ * The audit checkpoint (audit-chain.ts logCheckpoint) goes to the log stream after the response, for at most 5 s, only on an already-open database.
+ * Registered last, after the route's own after-response work (mail, push, webhooks), so it can never be ahead of it in the queue.
+ */
+async function checkpointSoon() {
+  const opened = (globalThis as { __tendDb?: Promise<Q> }).__tendDb;
+  const st = ((globalThis as { __tendCp?: { due: number; seq: number; tried: number } }).__tendCp ??= { due: 0, seq: 0, tried: 0 });
+  const now = Date.now();
+  if (!opened || now < st.due || now < st.tried) return;
+  st.tried = now + 60_000; // also while the database is still opening or failing to: one queued check a minute, not one per request
+  await afterResponse(() => Promise.race([opened.then(async (d) => asSystem(async () => (await import("./audit-chain.ts")).logCheckpoint(d))), new Promise((r) => setTimeout(r, 5_000).unref())]));
+}
+
 /** Wraps a route handler: known errors become JSON, unknown ones are logged and hidden. */
 export function route<C>(fn: (req: Request, ctx: C) => Promise<Response> | Response) {
   // Every request starts with an empty database context (nothing tenant-scoped visible) until authentication binds one.
   return (req: Request, ctx: C) => withRequestContext(async () => {
     // Site-only showcase (src/lib/site-only.ts): no API at all; refused before the route's own code (or the database) is reached.
     if (process.env.TEND_SITE_ONLY === "1") return json({ error: "not_found", message: "Not available on this site." }, 404);
-    // The audit checkpoint (audit-chain.ts logCheckpoint) goes to the log stream after the response, for at most 5 s, only on an already-open database.
-    const opened = (globalThis as { __tendDb?: Promise<Q> }).__tendDb;
-    if (opened && Date.now() - ((globalThis as { __tendCp?: { at: number } }).__tendCp?.at ?? 0) >= 3_600_000)
-      await afterResponse(() => Promise.race([opened.then(async (d) => asSystem(async () => (await import("./audit-chain.ts")).logCheckpoint(d))), new Promise((r) => setTimeout(r, 5_000).unref())]));
     try {
       const res = await fn(req, ctx);
       await deliverQueued();
@@ -82,6 +91,8 @@ export function route<C>(fn: (req: Request, ctx: C) => Promise<Response> | Respo
       if (/^\/api\/v1\/(authoriz|gateway|agent\/)/.test(path)) securityEvent("enforcement.error", { route: path.replace(/\/[a-z]+_[A-Za-z0-9]+/g, "/:id") });
       console.error("[tend] unhandled error", describeError(e));
       return json({ error: "internal_error", message: "Something went wrong on the server." }, 500);
+    } finally {
+      await checkpointSoon();
     }
   });
 }
