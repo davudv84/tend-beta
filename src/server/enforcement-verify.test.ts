@@ -353,6 +353,20 @@ test("EV-21 a long or multi-line exact command comes with its true size, so a ta
   assert.equal(short.argsText, undefined, "an ordinary one-line command adds nothing");
 });
 
+test("SF-15 whatever the approval text cuts is flagged on the event as argsTruncated; nothing cut, no flag", async () => {
+  const db = await memoryDb();
+  const reg = await registerAgent(db, { name: "Cut", model: "m", provider: "Custom" });
+  await setPolicy(db, reg.agent.id, [{ tool: "shell", action: "Bash", effect: "approve" }], "enforce");
+  const a = (await agentByKey(db, reg.apiKey))!;
+  const eventOf = async (args: object) => { const { view } = await requestAuthorization(db, a, { tool: "shell", action: "Bash", args }, null); return (await db.all<{ data: string }>("SELECT data FROM events WHERE type = 'authorization.requested'")).map((r) => JSON.parse(r.data)).find((d) => d.authorizationId === view.id)!; };
+  const many = Object.fromEntries(Array.from({ length: 14 }, (_, i) => [`k${i}`, i]));
+  for (const [what, args] of [["more than 12 arguments", many], ["a value over 300 characters", { note: "x".repeat(400) }], ["a value replaced by its hash", { body: { sha256: "a".repeat(64), length: 9000 } }]] as const)
+    assert.equal((await eventOf(args)).argsTruncated, true, what);
+  const fits = await eventOf({ a: 1, b: "two" });
+  assert.equal(fits.argsText, "a: 1\nb: two");
+  assert.equal(fits.argsTruncated, undefined);
+});
+
 test("EV-22 a viewer's event feed is read from the database per workspace: another workspace's rows are not read, cannot crowd it out, and its sequence numbers are not disclosed", async () => {
   const { since, snapshot } = await import("./sync.ts");
   const { ingestEvents } = await import("./repo.ts");
