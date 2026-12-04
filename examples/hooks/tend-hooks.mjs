@@ -65,8 +65,10 @@ const SECRET = [
   /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{12,}/g, /\btend_(?:sk|az)_[A-Za-z0-9_-]{12,}/g, /\bgh[pousr]_[A-Za-z0-9]{20,}/g, /\bxox[abprs]-[A-Za-z0-9-]{10,}/g,
   /\bAKIA[0-9A-Z]{16}\b/g, /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
   // A value is replaced only when it is plain text: one with $, `, quotes, ;, |, &, <, >, ( or ) in it could run something, and is left visible.
-  /\b([A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASS|PWD)[A-Z0-9_]*=)(?:"[^"$`\\]*"|'[^']*'|[^\s"'$`;|&<>()\\]+)(?![^\s;|&<>()'"])/gi,
-  /(--?(?:password|passwd|token|secret|api[-_]?key)[= ])(?:"[^"$`\\]*"|'[^']*'|[^\s"'$`;|&<>()\\]+)(?![^\s;|&<>()'"])/gi,
+  // NAME=value only where a shell word or a URL parameter starts (not inside a path or a word: /auth/token=helpers.ts); a flag only at the
+  // start of a word (not my-secret -o). Fewer harmless commands are refused; a value inside a path segment is then sent as it is.
+  /(?<![^\s"'?&;|(){}`])([A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASS|PWD)[A-Z0-9_]*=)(?:"[^"$`\\]*"|'[^']*'|[^\s"'$`;|&<>()\\]+)(?![^\s;|&<>()'"])/gi,
+  /((?<![^\s"'])--?(?:password|passwd|token|secret|api[-_]?key)[= ])(?:"[^"$`\\]*"|'[^']*'|[^\s"'$`;|&<>()\\]+)(?![^\s;|&<>()'"])/gi,
   /(authorization:\s*(?:bearer|basic)\s+)[^\s"'$`;|&<>()\\]+(?![^\s;|&<>()'"])/gi, /(\/\/[^/\s:@]+:)[^@\s/$`;|&<>()\\]+(?=@)/g,
 ];
 export function redact(text) {
