@@ -687,3 +687,34 @@ test("LT-3 (SF-09) the lock timeout is below the statement limit whatever the li
     await opened?.close();
   }
 });
+
+test("LT-4 (SF-09) the lock wait is one budget per request: chained transactions cannot add up to more than the timeout", { skip }, async () => {
+  const { withRequestContext } = await import("./db-context.ts");
+  const t = await tempDb();
+  const u = new URL(URL_); u.pathname = `/${(await t.db.get<{ d: string }>("SELECT current_database() AS d"))!.d}`;
+  const [h1, h2] = [new pg.Client({ connectionString: u.toString() }), new pg.Client({ connectionString: u.toString() })];
+  try {
+    await h1.connect(); await h2.connect();
+    await h1.query("BEGIN"); await h1.query("SELECT pg_advisory_xact_lock($1)", [LOCK.EVENTS]);
+    setTimeout(() => void h1.query("ROLLBACK"), 2_000); // the lock is released after 2 s: the first transaction waits ~2 s and succeeds
+    const started = Date.now();
+    const { code, firstDone, secondFailedAt, thirdTook } = await withRequestContext(async () => {
+      await t.db.tx((q) => q.lockEvents());
+      const firstDone = Date.now() - started;
+      await h2.query("BEGIN"); await h2.query("SELECT pg_advisory_xact_lock($1)", [LOCK.EVENTS]); // and straight away held again
+      const code = await sqlState(() => t.db.tx((q) => q.lockEvents()));
+      const secondFailedAt = Date.now() - started;
+      const t3 = Date.now();
+      await sqlState(() => t.db.tx((q) => q.lockEvents()));
+      return { code, firstDone, secondFailedAt, thirdTook: Date.now() - t3 };
+    });
+    assert.ok(firstDone >= 1_800 && firstDone < 2_800, `the first wait (${firstDone} ms)`);
+    assert.equal(code, "55P03");
+    assert.ok(secondFailedAt < 3_600, `two chained transactions waited ${secondFailedAt} ms in all: one 3 s budget, not 2 + 3 s`);
+    assert.ok(thirdTook < 500, `once the budget is spent a further transaction fails at once (${thirdTook} ms)`);
+  } finally {
+    await h1.query("ROLLBACK").catch(() => {}); await h2.query("ROLLBACK").catch(() => {});
+    await h1.end().catch(() => {}); await h2.end().catch(() => {});
+    await t.close();
+  }
+});

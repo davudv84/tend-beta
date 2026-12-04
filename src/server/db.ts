@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { config } from "./config.ts";
-import { contextSettings } from "./db-context.ts";
+import { contextSettings, lockWaited } from "./db-context.ts";
 import { checkTargets, probeOwner, probeRuntime } from "./deploy-check.mjs";
 import { HttpError } from "./http.ts";
 
@@ -714,7 +714,8 @@ function queries(raw: Raw, exec: (sql: string) => Promise<unknown>): Q {
     exec: async (sql) => void (await exec(sql)),
     lockEvents: async () => {
       if (locked) return;
-      await raw.query("SELECT pg_advisory_xact_lock($1)", [LOCK.EVENTS]);
+      const t = Date.now();
+      try { await raw.query("SELECT pg_advisory_xact_lock($1)", [LOCK.EVENTS]); } finally { lockWaited(Date.now() - t); }
       locked = true;
     },
   };
@@ -777,7 +778,8 @@ export async function postgres(url: string): Promise<DB> {
   // set with SET LOCAL inside each transaction (fine in transaction pooling), and a client-side limit covers single queries.
   const limit = Math.min(Math.max(Number(process.env.TEND_DB_TIMEOUT_MS) || 10_000, 100), 60_000);
   // A request transaction also gives up waiting for a lock (the event lock above all, which every tenant's write needs) after this long, or half the
-  // statement limit when that is shorter: a stuck holder then costs a fast "do not act" (55P03, answered 503 database_busy in http.ts), not a held connection.
+  // statement limit when that is shorter. The wait is one budget per request: what earlier transactions of the same request already waited for the
+  // event lock is deducted (at least 50 ms stay), so chained transactions (a sweep, then the write; the gateway's record retries) cannot add up: a stuck holder then costs a fast "do not act" (55P03, answered 503 database_busy in http.ts), not a held connection.
   const LOCK_TIMEOUT_MS = 3_000;
   const pool = new pg.Pool({ connectionString: url, max: 4, idleTimeoutMillis: 5_000, connectionTimeoutMillis: 10_000, query_timeout: limit + 1_000 });
   pool.on("error", (e) => console.error("[tend] idle database client error", e.message));
@@ -804,7 +806,7 @@ export async function postgres(url: string): Promise<DB> {
     let clean = false;
     try {
       // READ WRITE explicitly: a session default left behind (SET SESSION CHARACTERISTICS … READ ONLY) must not decide it.
-      const start = `BEGIN READ WRITE; SET LOCAL statement_timeout = ${ms}; SET LOCAL idle_in_transaction_session_timeout = ${ms * 2}${opts?.timeoutMs === undefined ? `; SET LOCAL lock_timeout = ${Math.min(LOCK_TIMEOUT_MS, Math.floor(ms / 2))}` : ""}`; // migrations (timeoutMs) set their own
+      const start = `BEGIN READ WRITE; SET LOCAL statement_timeout = ${ms}; SET LOCAL idle_in_transaction_session_timeout = ${ms * 2}${opts?.timeoutMs === undefined ? `; SET LOCAL lock_timeout = ${Math.min(Math.max(LOCK_TIMEOUT_MS - lockWaited(), 50), Math.floor(ms / 2))}` : ""}`; // migrations (timeoutMs) set their own
       const c = isolation.on ? contextSettings() : undefined;
       if (!c) await client.query(start);
       else if (!contextKey()) await client.query(`${start}; ${setup(c)}${settings(c)}`);

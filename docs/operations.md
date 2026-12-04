@@ -85,7 +85,7 @@ Recommended targets (to be confirmed by the operator): recovery point 24 hours o
 Every write that records an event takes one database lock shared by all workspaces. A request transaction waits for any lock at most 3 seconds
 (`LOCK_TIMEOUT_MS` in `src/server/db.ts`, and never more than half the statement limit). If a stuck holder keeps it longer, the waiting request is
 refused with HTTP 503 `database_busy` ("Nothing was done; do not act"), nothing is written, and on authorization, gateway and agent routes an
-`enforcement.error` event with reason `lock_timeout` is logged, so repeated refusals page. There is no retry inside the server. The cost is more
+`enforcement.error` event with reason `lock_timeout` is logged, so repeated refusals page. The 3 seconds are one budget per request: what an earlier transaction of the same request already waited for the lock is deducted, so chained transactions (an expiry sweep, then the write; the gateway's event-record retries) cannot add up. There is no retry of the refused request inside the server. The cost is more
 "do not act" answers while a holder is slow or stuck, and under bursts that queue longer than 3 seconds: an availability cost, not a safety one.
 Migrations keep their own 10 second lock wait.
 
