@@ -18,15 +18,37 @@ test("without `allowed` (an older server, the admin token) nothing is hidden: th
   for (const v of [{}, null, undefined, { allowed: "x" }]) assert.equal(can(v, "manage"), true);
 });
 
-// Each control that the server gates with a need must read the role through useCan(need), not only canAct.
-const GATES: [string, string][] = [
-  ["src/components/authorizations.tsx", "operate"], ["src/components/review.tsx", "operate"], ["src/components/agent-callout.tsx", "operate"],
-  ["src/app/(next)/oversight/view.tsx", "operate"], ["src/app/(next)/agents/[id]/view.tsx", "operate"],
-  ["src/components/connected-agents.tsx", "manage"], ["src/components/tool-permissions.tsx", "manage"], ["src/app/(next)/connect/view.tsx", "manage"],
-  ["src/app/(next)/agents/view.tsx", "manage"], ["src/components/members.tsx", "members"], ["src/app/(next)/integrations/view.tsx", "manage"],
+// Each control the server gates with a need must read the role through a variable declared as useCan("need"), and the control's own line must
+// use that variable (comments stripped, so a left-over comment proves nothing). [file, need, variable, the control's line].
+const GATES: [string, string, string, RegExp][] = [
+  ["src/components/authorizations.tsx", "operate", "canAct", /if \(!canAct\) return/],
+  ["src/components/review.tsx", "operate", "canAct", /if \(!canAct\) return/],
+  ["src/components/agent-callout.tsx", "operate", "canAct", /Gated allowed=\{canAct && !unavailable\}/],
+  ["src/components/intro.tsx", "operate", "canAct", /body\(pending, !canAct\)/],
+  ["src/components/notification-center.tsx", "operate", "canAct", /if \(!canAct \|\| !allowed\) return null/],
+  ["src/app/(next)/oversight/view.tsx", "operate", "canChange", /Gated allowed=\{canChange\}/],
+  ["src/app/(next)/agents/[id]/view.tsx", "operate", "canChange", /Gated allowed=\{canChange\}/],
+  ["src/app/(next)/verification/view.tsx", "operate", "canAct", /if \(!canAct\) return/],
+  ["src/app/(next)/home/view.tsx", "operate", "canRun", /ready && canRun\)/],
+  ["src/app/(next)/check-ins/new/view.tsx", "operate", "canAct", /Gated allowed=\{canAct && !connected\}/],
+  ["src/components/connected-agents.tsx", "manage", "canChange", /Gated allowed=\{canChange\}/],
+  ["src/components/tool-permissions.tsx", "manage", "canEdit", /<fieldset disabled=\{!canEdit\}/],
+  ["src/app/(next)/connect/view.tsx", "manage", "canAct", /if \(!canAct\)/],
+  ["src/app/(next)/connect/assistant/view.tsx", "manage", "canAct", /if \(!canAct\) return/],
+  ["src/app/(next)/agents/view.tsx", "manage", "canManage", /canManage && <Link href="\/connect"/],
+  ["src/app/(next)/integrations/view.tsx", "manage", "canAct", /canAct && <SampleAgent/],
+  ["src/components/members.tsx", "members", "allowed", /if \(!allowed \|\|/],
 ];
-test("every gated control reads the role through useCan with the right need", () => {
-  for (const [f, need] of GATES) assert.match(readFileSync(f, "utf8"), new RegExp(`useCan\\("${need}"\\)`), `${f} must gate on ${need}`);
+// Left on `canAct` on purpose, with the need the server enforces: policies/view.tsx (reading a policy needs `view`; editing is gated in
+// tool-permissions.tsx), settings/view.tsx (sessions and two-step need `self`; the members card gates itself).
+const strip = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " ")).replace(/(^|\s)\/\/.*$/gm, "$1");
+test("every gated control uses a variable declared as useCan(need), on the control's own line", () => {
+  for (const [f, need, v, line] of GATES) {
+    const src = strip(readFileSync(f, "utf8"));
+    assert.match(src, new RegExp(`const ${v} = useCan\\("${need}"\\)`), `${f}: ${v} must be useCan("${need}")`);
+    assert.match(src, line, `${f}: the control's line must use ${v}`);
+    for (const d of src.match(new RegExp(`const ${v} = [^\\n]*`, "g")) ?? []) assert.match(d, new RegExp(`useCan\\("${need}"\\)`), `${f}: every declaration of ${v} must be useCan("${need}"), got: ${d}`);
+  }
 });
 
 test("an operator can reject but not approve a review that grants a permission; an admin can do both", () => {

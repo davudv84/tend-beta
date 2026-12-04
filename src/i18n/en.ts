@@ -118,6 +118,8 @@ export const en = {
     network: "Couldn’t reach the TEND server. Check your connection and try again.",
     status: (n: number) => `The server answered ${n}.`,
     codes: {
+      forbidden_role: "Your role in this workspace does not allow this.",
+      last_owner: "A workspace needs at least one owner. Make someone else an owner first.",
       mfa_required: "Enter the code from your authenticator app, or a recovery code.",
       mfa_invalid: "That code is not right. Use the current code from your authenticator app, or a recovery code.",
       onboarding_incomplete: "TEND hasn’t seen your agent’s test action decided yet. Run the test, then finish.",
@@ -2128,6 +2130,7 @@ export const en = {
     members: {
       title: "Members", sub: "People in this workspace and their roles. The server checks every change; nobody can give a role above their own.",
       invited: "invited", invite: "Invite", revoke: "Revoke invitation", remove: "Remove", email: "E-mail address", role: "Role",
+      sure: (email: string) => `Remove ${email}?`, confirm: "Yes, remove", cancel: "Cancel",
       roleOf: (email: string) => `Role of ${email}`, roles: { viewer: "Viewer", operator: "Operator", admin: "Admin", owner: "Owner" },
     },
     twoStep: {

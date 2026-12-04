@@ -112,6 +112,8 @@ export const de: Dict = {
     network: "Der TEND-Server ist nicht erreichbar. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
     status: (n) => `Der Server antwortete mit ${n}.`,
     codes: {
+      forbidden_role: "Ihre Rolle in diesem Arbeitsbereich erlaubt das nicht.",
+      last_owner: "Ein Arbeitsbereich braucht mindestens einen Inhaber. Machen Sie zuerst jemand anderen zum Inhaber.",
       mfa_required: "Geben Sie den Code aus Ihrer Authenticator-App oder einen Wiederherstellungscode ein.",
       mfa_invalid: "Dieser Code stimmt nicht. Verwenden Sie den aktuellen Code aus Ihrer Authenticator-App oder einen Wiederherstellungscode.",
       onboarding_incomplete: "TEND hat noch keine Entscheidung über die Testaktion Ihres Agenten gesehen. Führen Sie den Test aus und schließen Sie dann ab.",
@@ -2114,6 +2116,7 @@ export const de: Dict = {
     members: {
       title: "Mitglieder", sub: "Die Personen in diesem Arbeitsbereich und ihre Rollen. Der Server prüft jede Änderung; niemand kann eine höhere Rolle vergeben als die eigene.",
       invited: "eingeladen", invite: "Einladen", revoke: "Einladung zurückziehen", remove: "Entfernen", email: "E-Mail-Adresse", role: "Rolle",
+      sure: (email: string) => `${email} entfernen?`, confirm: "Ja, entfernen", cancel: "Abbrechen",
       roleOf: (email: string) => `Rolle von ${email}`, roles: { viewer: "Betrachter", operator: "Betreiber", admin: "Administrator", owner: "Inhaber" },
     },
     twoStep: {
