@@ -298,7 +298,9 @@ export function parseAuthRequest(input: unknown): { ok: true; request: AuthReque
     }
   }
   // JSON.stringify (the fingerprint) writes Infinity/NaN as null and a number past 2^53 as its rounded neighbour, so two different requests would bind alike.
-  if (!errors.length && args && hasUnsafeNumber(args)) return { ok: false, errors: ["args must not contain non-finite numbers or integers outside the safe range (±2^53-1); send them as strings"], code: "unsafe_number" };
+  // Known limit (no source-text parsing): numbers are compared as IEEE doubles, so decimals that round to one double (1234567890123.45671 and …79) and -0 and 0
+  // still share a fingerprint. An exact amount must be an integer (cents) or a string.
+  if (!errors.length && args && hasUnsafeNumber(args)) return { ok: false, errors: ["args must not contain non-finite numbers or integers outside the safe range (±2^53-1); send them as strings. Numbers are compared as IEEE doubles, so exact amounts must be integers (for example cents) or strings"], code: "unsafe_number" };
   if (errors.length || !tool || !action) return { ok: false, errors };
   return { ok: true, request: { tool, action, resource, detail, ...(args && { args }) } };
 }
