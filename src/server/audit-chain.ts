@@ -30,12 +30,14 @@ export interface WorkspaceExport { rows: ExportRow[]; next: number | null; head:
 
 /**
  * One page of a workspace's own events with what is needed to recompute each row's hash (`recomputeHash`). What this proves and what it does
- * not (docs/audit.md, "Customer export"):
- *  - Per row: sha256 over `prevHash`, the row's own fields and (chain 2) its seq must equal `hash`. A row that was edited after the fact fails.
- *  - `head` is this workspace's newest event, a checkpoint to keep outside TEND; later, fetch that seq again (`after = seq - 1, limit = 1`)
- *    and compare. A rewritten or removed row no longer matches.
+ * not (docs/audit.md, "Customer export"): little, on its own.
+ *  - Per row: sha256 over `prevHash`, the row's own fields and (chain 2) its seq must equal `hash`. That catches only an edit that did not also
+ *    recompute the hash, or one whose next row is the customer's own. A database owner who edits one row and recomputes only its hash, where the
+ *    next row belongs to another workspace, passes every customer-side check; only verifyAudit (the whole chain) catches it (test AUD-X3).
+ *  - `head` (newest event) is a checkpoint for that one row, not for the rows before it.
  *  - NOT proven: continuity. The chain runs through every workspace's events, so `prevHash` of one of your rows is usually another
- *    workspace's row hash, which you cannot see and so cannot check. Only the platform admin's verification (/api/admin/audit) walks the whole chain.
+ *    workspace's row hash, which you cannot see. Customers rely on the platform's whole-chain check until the signed checkpoint (T-15) exists.
+ *  - Legacy rows without a hash, and rows whose predecessor was pruned, fail the recompute without any tampering.
  * `prevHash` is read across workspaces (asSystem) as a bare hash of the preceding row, nothing else of it. The rows themselves are read under
  * the caller's workspace, twice constrained (the row-level policy and the explicit filter below).
  */

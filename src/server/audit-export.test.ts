@@ -2,7 +2,7 @@
 // row's hash and a head checkpoint, never another workspace's rows. The chain spans workspaces, so continuity is deliberately not claimed.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { exportWorkspaceAudit, recomputeHash, type ExportRow } from "./audit-chain.ts";
+import { exportWorkspaceAudit, recomputeHash, verifyAudit, type ExportRow } from "./audit-chain.ts";
 import { memoryDb, type DB } from "./db.ts";
 import { requestAuthorization } from "./authz.ts";
 import { registerAgent, setPolicy } from "./repo.ts";
@@ -57,5 +57,28 @@ test("AUD-X2 paging: the cursor walks all rows once, and a stored head can be fe
   const head = (await exportWorkspaceAudit(db, "ws_a", 0, 1)).head!;
   const again = (await exportWorkspaceAudit(db, "ws_a", head.seq - 1, 1)).rows[0];
   assert.deepEqual([again.seq, again.hash], [head.seq, head.hash]);
+  await db.close();
+});
+
+test("AUD-X3 documented limit: a local rewrite of a customer row that recomputes only its own hash passes every customer-side check; the platform's verifyAudit catches it", async () => {
+  const db = await memoryDb();
+  await two(db);
+  const before = await exportWorkspaceAudit(db, "ws_a", 0, 500);
+  const bSeqs = new Set((await exportWorkspaceAudit(db, "ws_b", 0, 500)).rows.map((r) => r.seq));
+  const victim = before.rows.find((r) => bSeqs.has(r.seq + 1) && r.seq !== before.head!.seq)!;
+  assert.ok(victim, "an A row followed by a B row, not A's head");
+  const forged = victim.data.replace(/}$/, ',"FORGED":true}');
+  assert.notEqual(forged, victim.data);
+  const hash = recomputeHash(victim.prevHash, { seq: victim.seq, id: victim.id, agent_id: victim.agentId, type: victim.type, at: victim.at, actor: victim.actor, data: forged }, victim.chain);
+  await db.exec("ALTER TABLE events DISABLE TRIGGER USER"); // what only a database owner can do
+  await db.run("UPDATE events SET data = ?, hash = ? WHERE seq = ?", forged, hash, victim.seq);
+  await db.exec("ALTER TABLE events ENABLE TRIGGER USER");
+  const after = await exportWorkspaceAudit(db, "ws_a", 0, 500);
+  assert.ok(after.rows.find((r) => r.seq === victim.seq)!.data.includes("FORGED"));
+  assert.ok(after.rows.every(recomputes), "every customer-side recompute still passes");
+  assert.deepEqual(after.head, before.head, "the kept head is unchanged");
+  const v = await verifyAudit(db);
+  assert.equal(v.ok, false, "only the whole-chain check sees it");
+  assert.equal((v as { brokenAt: number }).brokenAt, victim.seq + 1, "it breaks at the successor, which belongs to the other workspace");
   await db.close();
 });

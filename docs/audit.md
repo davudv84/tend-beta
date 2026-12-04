@@ -92,17 +92,28 @@ applies). `head` is the workspace's newest event, `{ seq, hash }`.
 
 What a customer can verify:
 
-- **Each row.** `sha256` over `prevHash`, the row's fields and, for chain 2, its `seq` (the exact formula is `chainHash` in `src/server/audit-chain.ts`,
-  `recomputeHash`) must equal `hash`. A row edited after it was written fails.
-- **A kept checkpoint.** Store `head` outside TEND. Later fetch that seq again (`after=<seq-1>&limit=1`) and compare `hash`. A rewritten or removed
-  row no longer matches.
+- **Each row recomputes.** `sha256` over `prevHash`, the row's fields and, for chain 2, its `seq` (`chainHash` in `src/server/audit-chain.ts`, exposed as
+  `recomputeHash`) must equal `hash`. This catches only an edit that did **not** also recompute the row's hash, or an edit after which the next
+  row is the customer's own. A database owner who edits one of your rows and recomputes just that row's hash, where the next row in the chain
+  belongs to another workspace, passes every check a customer can make (the successor's stored `prevHash` is not in your export). Only the
+  platform-wide `verifyAudit` catches that (pinned by test AUD-X3).
+- **The checkpoint covers one row.** `head` is your newest event, `{ seq, hash }`. Fetching that seq again later and comparing proves that this
+  one row is unchanged, not the rows before it.
+- **Rows that fail without any tampering.** Events from before the chain existed have no hash, and a row whose predecessor was pruned (demo
+  retention) cannot recompute. Both fail the check innocently.
 
 What a customer cannot verify:
 
 - **Continuity.** The chain runs through every workspace's events, so the `prevHash` of one of your rows is usually another workspace's row hash.
-  You can see it but cannot check it, and a missing row of yours cannot be told from a row that belongs to someone else. Only the platform admin's
-  verification (`/api/admin/audit`, `audit-verify`) walks the whole chain.
-- **A rewrite by the database owner who recomputes the chain**, unless you hold an earlier checkpoint (see above).
+  You can see it but cannot check it, and a missing row of yours cannot be told from a row that belongs to someone else.
+- **Anything against a database owner who recomputes hashes.**
+
+Until the signed checkpoint (T-15) exists, rely on the platform's whole-chain check (`/api/admin/audit`, `audit-verify`) for continuity and keep its
+printed checkpoint outside TEND. Treat the customer export as a copy of your data with per-row consistency checks, not as an independent proof.
+
+Numbers in request arguments are compared as IEEE doubles (what JSON gives). Two decimals that round to the same double, and `-0` and `0`, are the
+same value to the fingerprint an approval is bound to, so an exact amount must be sent as an integer (for example cents) or as a string. Integers
+beyond 2^53-1 and non-finite numbers are refused with 400 `unsafe_number`.
 
 `prevHash` is read across workspaces as a bare hash (the one reviewed cross-workspace read of this feature); no other content of another workspace is returned.
 
