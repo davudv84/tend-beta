@@ -22,7 +22,7 @@ do not depend on the integration. Whether your agent obeys a decision does, and 
 | Gateway tools (the 8 built-in ones) run only after a spent authorization, with the credential kept out of the agent, the log and the response | `src/server/gateway.test.ts`, `npm run e2e:gateway` |
 | When TEND is down or errors, the gateway runs nothing | `src/server/failure-modes.test.ts`, `src/server/gateway.test.ts` |
 | (hardened build) Roles gate each route; per-user two-step sign-in works when turned on | `src/server/rbac.test.ts`, `src/server/mfa.test.ts`, `redteam/live/rbac-matrix.mjs` |
-| (hardened build) The experimental demo pages answer 404 unless `TEND_EXPERIMENTAL=1` | `src/lib/experimental.test.ts` |
+| (hardened build) The experimental demo pages answer 404 unless `TEND_EXPERIMENTAL=1` (checked statically: each layout calls `notFound()`; runtime 404 checked by QA on a built server) | `src/lib/experimental.test.ts` |
 
 ## 2. Conditional
 
