@@ -9,9 +9,9 @@ const nextConfig: NextConfig = {
       },
     },
   },
-  // The Sanctuary replaced the original overview.
+  // The original overview is now Home (the Sanctuary is a demo-only surface, src/lib/experimental.ts).
   async redirects() {
-    return [{ source: "/overview", destination: "/sanctuary", permanent: false }];
+    return [{ source: "/overview", destination: "/home", permanent: false }];
   },
   // The Content-Security-Policy (with its per-request nonce) is set by src/proxy.ts. These are the static ones.
   // Strict-Transport-Security is only meaningful, and only honoured by browsers, over https; it is sent in production builds so a hosted instance

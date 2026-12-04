@@ -217,7 +217,6 @@ export default function View() {
             {operator && <TwoStep />}
             {operator && <SetupGuide />}
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-border px-6 py-4 text-[14px]">
-              <Link href="/labs" className="font-medium text-primary hover:underline">{t.ui.footer.labs}</Link>
               <Link href="/developers" className="font-medium text-primary hover:underline">{t.ui.footer.developers}</Link>
               {operator && <button type="button" onClick={() => void signOut()} className="ml-auto font-medium text-[#b42318] hover:underline">{t.ui.signOut}</button>}
             </div>

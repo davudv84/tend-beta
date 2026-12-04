@@ -132,7 +132,7 @@ export default function View() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
-          {!hook && <Link href={`/check-ins/new?agent=${agent.id}`} className="inline-flex h-10 items-center gap-2 px-3 text-[14px] text-muted-foreground transition-colors hover:text-foreground"><MessageSquareTextIcon className="size-4" strokeWidth={1.75} aria-hidden /> {g.compose}</Link>}
+          {!connected && <Link href={`/check-ins/new?agent=${agent.id}`} className="inline-flex h-10 items-center gap-2 px-3 text-[14px] text-muted-foreground transition-colors hover:text-foreground"><MessageSquareTextIcon className="size-4" strokeWidth={1.75} aria-hidden /> {g.compose}</Link>}
           <Gated allowed={canChange} reason={readOnly}>
             <Button variant="secondary" className="h-10 rounded-lg border-border px-4 text-[14px]" onClick={toggle} disabled={!canChange || !agent.integrationEnabled}>
               {paused ? <><PlayIcon /> {g.resume}</> : <><PauseIcon /> {g.pause}</>}

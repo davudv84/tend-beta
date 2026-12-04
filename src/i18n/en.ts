@@ -552,8 +552,7 @@ export const en = {
 
   notFound: {
     title: "This page doesn’t exist.",
-    body: "The link may be outdated, or the page was never part of this prototype.",
-    enter: "Enter the AI World",
+    body: "The link may be outdated, or the page has moved.",
     home: "Home",
   },
 

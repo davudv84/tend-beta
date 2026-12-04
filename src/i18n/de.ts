@@ -541,8 +541,7 @@ export const de: Dict = {
 
   notFound: {
     title: "Diese Seite gibt es nicht.",
-    body: "Der Link ist vielleicht veraltet, oder die Seite war nie Teil dieses Prototyps.",
-    enter: "Zur KI-Welt",
+    body: "Der Link ist vielleicht veraltet, oder die Seite wurde verschoben.",
     home: "Startseite",
   },
 
