@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { TTL, claimToken, cancelAuthorization } from "./authz.ts";
 import { memoryDb } from "./db.ts";
-import { executeTool, fakePayments, MAX_CENTS, requestExecution } from "./gateway.ts";
+import { executeTool, fakePayments, MAX_CENTS, readNoteFile, requestExecution } from "./gateway.ts";
 import { HttpError } from "./http.ts";
 import { control, decide, registerAgent } from "./repo.ts";
 
@@ -275,5 +275,21 @@ test("list_notes and read_note stay inside the configured directory; reject, mis
   } finally {
     delete process.env.TEND_GATEWAY_NOTES_DIR;
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("SF-18 read_note opens with O_NOFOLLOW: a symlink swapped in after the path check is refused, a regular file still reads", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "tend-notes-link-"));
+  const secret = mkdtempSync(path.join(tmpdir(), "tend-secret-"));
+  try {
+    writeFileSync(path.join(secret, "outside.txt"), "not a note");
+    writeFileSync(path.join(dir, "real.txt"), "a note");
+    symlinkSync(path.join(secret, "outside.txt"), path.join(dir, "swapped.txt"));
+    assert.equal(await readNoteFile(path.join(dir, "real.txt")), "a note");
+    // readNoteFile is what runs after notePath's lstat; calling it on a link is the state a swap in that window creates
+    await assert.rejects(() => readNoteFile(path.join(dir, "swapped.txt")), (e: Error) => e.message === "read_failed");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(secret, { recursive: true, force: true });
   }
 });
