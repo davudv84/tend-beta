@@ -38,6 +38,19 @@ const unit = [
     { find: ", ...(r.last_step !== null && { afterTimeStep: Number(r.last_step) })", to: "" },
     { find: "WHERE user_id = ? AND (last_step IS NULL OR last_step < ?)\", res.timeStep, r.user_id, res.timeStep)", to: "WHERE user_id = ?\", res.timeStep, r.user_id)" }], tests: ["src/server/mfa.test.ts"] },
   { id: "M-22", why: "sign-in no longer asks for the second factor", file: "src/server/accounts.ts", find: "  if (factor === \"missing\") throw", to: "  if (false as boolean) throw", tests: ["src/server/mfa.test.ts"] },
+  // SF-02, SF-06: the MCP proxy passes on only one parsed object, re-serialised, and refuses values the approval cannot show exactly.
+  ...[
+    ["M-24", "MCP proxy: a line it cannot parse reaches the server unchecked", 'catch { return send(output, rpcError(null, "not valid JSON", -32700)); }', "catch { return server.stdin.write(`${line}\\n`); }"],
+    ["M-25", "MCP proxy: a JSON-RPC batch reaches the server unchecked", "    if (Array.isArray(msg)) {", "    if (Array.isArray(msg)) return server.stdin.write(`${line}\\n`);\n    if (false) {"],
+    ["M-26", "MCP proxy: a tools/call without an id reaches the server unchecked", '    if (msg.method !== "tools/call") return send(server.stdin, msg);', '    if (msg.method !== "tools/call" || msg.id === undefined) return server.stdin.write(`${line}\\n`);'],
+    ["M-27", "MCP proxy: an approved call is forwarded as the host's raw bytes, not what TEND checked", "      send(server.stdin, msg); // exactly what TEND was asked about, once", "      server.stdin.write(`${line}\\n`);"],
+    ["M-28", "MCP proxy: arguments with the same key twice are approved", "unsafe = duplicateKeys(line) ?", "unsafe = false ?"],
+    ["M-29", "MCP proxy: unsafe integers and infinite numbers are approved", ": inexact(msg.params) ?", ": false ?"],
+  ].map(([id, why, find, to]) => ({ id, why, file: "examples/mcp-proxy/tend-mcp-proxy.mjs", find, to, tests: ["src/server/mcp-proxy.test.ts"] })),
+  { id: "M-30", why: "hooks: NAME=dest; ... $NAME is sent to TEND with the destination shown as *** (SF-08)", file: "examples/hooks/tend-hooks.mjs", find: "hidden = hiddenName(raw); }", to: "hidden = undefined; }", tests: ["examples/hooks/tend-hooks.test.mjs"] },
+  // SF-07: the shipped SDK files (what the behavioural tests load); the static check on examples/ is covered by the same test file.
+  { id: "M-31", why: "JS SDK: the agent key follows a redirect", file: "public/sdk/tend.mjs", find: '        redirect: "error", // the key goes only to TEND_URL', to: "        // the key goes only to TEND_URL", tests: ["examples/adapters/sdk.test.mjs"] },
+  { id: "M-32", why: "Python SDK: the agent key follows a redirect", file: "public/sdk/tend_gate.py", find: "            with _open(req, timeout=10) as res:", to: "            with urllib.request.urlopen(req, timeout=10) as res:", tests: ["examples/adapters/sdk.test.mjs"] },
   // needs real PostgreSQL (TEND_TEST_DATABASE_URL); without it the row-level security tests are skipped, so the mutation is not run
   ...(process.env.TEND_TEST_DATABASE_URL ? [
     { id: "M-16", why: "a signed tenant context is no longer bound to its transaction (captured settings can be replayed in later transactions)", file: "src/server/db.ts", find: "     IF nonce <> ${TX_BINDING} THEN RETURN false; END IF;\n", to: "", tests: ["src/server/rls.test.ts"] },
