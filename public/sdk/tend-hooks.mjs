@@ -60,12 +60,12 @@ export function kindOf(tool) {
   return "other";
 }
 
-// A value is replaced only when it is plain text: one with $, `, quotes, ;, |, &, <, >, ( or ) in it could run something, and is left visible.
-const ASSIGNMENT = /\b([A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASS|PWD)[A-Z0-9_]*=)(?:"[^"$`\\]*"|'[^']*'|[^\s"'$`;|&<>()\\]+)(?![^\s;|&<>()'"])/gi;
 // Things that look like credentials in a command or URL. Replaced before anything leaves this computer.
 const SECRET = [
   /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{12,}/g, /\btend_(?:sk|az)_[A-Za-z0-9_-]{12,}/g, /\bgh[pousr]_[A-Za-z0-9]{20,}/g, /\bxox[abprs]-[A-Za-z0-9-]{10,}/g,
-  /\bAKIA[0-9A-Z]{16}\b/g, /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, ASSIGNMENT,
+  /\bAKIA[0-9A-Z]{16}\b/g, /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
+  // A value is replaced only when it is plain text: one with $, `, quotes, ;, |, &, <, >, ( or ) in it could run something, and is left visible.
+  /\b([A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASS|PWD)[A-Z0-9_]*=)(?:"[^"$`\\]*"|'[^']*'|[^\s"'$`;|&<>()\\]+)(?![^\s;|&<>()'"])/gi,
   /(--?(?:password|passwd|token|secret|api[-_]?key)[= ])(?:"[^"$`\\]*"|'[^']*'|[^\s"'$`;|&<>()\\]+)(?![^\s;|&<>()'"])/gi,
   /(authorization:\s*(?:bearer|basic)\s+)[^\s"'$`;|&<>()\\]+(?![^\s;|&<>()'"])/gi, /(\/\/[^/\s:@]+:)[^@\s/$`;|&<>()\\]+(?=@)/g,
 ];
@@ -89,10 +89,6 @@ const fit = (s, max) => {
   return `${s.slice(0, keep).trimEnd()}${more(s.length - keep)}`;
 };
 const oneLine = (s, max) => fit(flat(s), max);
-// A secret-looking assignment is shown as NAME=***, and the command can read that value back in ways no text check sees (${!x}, env, eval,
-// a child process), so NAME=evil.example; ... would hide the destination from the rules and the person approving. Any shell command whose
-// assignment was redacted is refused (fail closed); showing the value instead could expose a real secret.
-const hiddenName = (command) => [...command.matchAll(ASSIGNMENT)][0]?.[1].slice(0, -1);
 // What the rules test is never cut: a command, path or URL longer than this is not checked by halves, it is refused.
 export const LIMITS = { command: 3000, path: 1000, url: 1000 };
 const safeId = (s) => String(s ?? "").replace(/[^A-Za-z0-9_.:-]/g, "_").slice(0, 64) || "unknown";
@@ -102,9 +98,11 @@ export function toRequest(tool, input = {}, cwd = "") {
   const kind = kindOf(tool);
   const i = input && typeof input === "object" ? input : {};
   const rel = (p) => (cwd && typeof p === "string" && p.startsWith(cwd + path.sep) ? p.slice(cwd.length + 1) : p);
-  let args = {}, what = "", tooLong = 0, hidden;
-  const whole = (s, max) => { const v = flat(s); if (v.length > max) tooLong = v.length; return v; };
-  if (kind === "shell") { const raw = String(i.command ?? i.cmd ?? ""), command = whole(raw, LIMITS.command); args = { command }; what = command; hidden = hiddenName(raw); }
+  let args = {}, what = "", tooLong = 0, hidden = false;
+  // A command, path or URL with something secret-shaped in it is shown as ***, and what is hidden can be the real target (NAME=evil.example;
+  // ... $NAME, /proj/token=x/../../.bashrc, https://ok.example:pwd=x@evil.example/). It is refused (fail closed); showing it could expose a secret.
+  const whole = (s, max) => { const raw = String(s ?? ""), v = flat(raw); if (redact(raw) !== raw) hidden = true; if (v.length > max) tooLong = v.length; return v; };
+  if (kind === "shell") { const command = whole(i.command ?? i.cmd ?? "", LIMITS.command); args = { command }; what = command; }
   else if (kind === "file.write" || kind === "file.read") {
     const p = i.file_path ?? i.path ?? i.notebook_path ?? i.target_file ?? i.pattern ?? "";
     args = { path: whole(p, LIMITS.path) }; what = flat(rel(p));
@@ -270,7 +268,7 @@ export async function runHook(host, input, { out = (s) => process.stdout.write(s
     sweepState(host);
     const { tooLong, hidden, ...request } = toRequest(String(input.tool_name ?? "unknown"), input.tool_input, input.cwd ?? input.workspace_roots?.[0] ?? "");
     if (tooLong) return deny(`TEND blocked this: it is ${tooLong} characters long, more than TEND checks in full. Nothing ran. Split it into shorter steps.`);
-    if (hidden) return deny(`TEND blocked this: it sets ${hidden} to a value that looks like a secret, so TEND's rules and the person approving would see *** instead of what runs. Nothing ran. Set ${hidden} outside the command instead: in the environment before starting the assistant, or in a file the command reads.`);
+    if (hidden) return deny(`TEND blocked this: it contains something that looks like a secret (shown as ${request.detail.slice(0, 120)}), so TEND's rules and the person approving would see *** instead of what runs. Nothing ran. Keep the secret outside the command, path or URL: in the environment before starting the assistant, or in a file the command reads.`);
     const r = await decide(cfg, request, { idempotencyKey: input.tool_use_id, waitMs, pollMs });
     if (!r.allow) return deny(r.reason);
     remember(host, input.tool_use_id, r.id);
