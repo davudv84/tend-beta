@@ -185,3 +185,77 @@ test("MON-12 (SF-10) critical rules (threshold 1) are counted synchronously here
   assert.deepEqual(sent.map((a) => a.rule), ["audit_integrity"], "delivery started in the same tick");
   _testHooks(null);
 });
+
+const T0 = () => Math.floor(Date.now() / 900_000) * 900_000 + 1_000;
+
+test("MON-13 (SF-10) a throwing log sink while the store is down does not stop the queue: later events are still counted and alerted", async () => {
+  const { _settled } = await import("./security-events.ts");
+  const real = await memoryDb();
+  let fail = true;
+  const flaky = { get: (sql: string, ...p: unknown[]) => (fail ? Promise.reject(new Error("down")) : real.get(sql, ...p)), run: (sql: string, ...p: unknown[]) => real.run(sql, ...p) } as unknown as Q;
+  const sent: Alert[] = [];
+  _testHooks({ sink: (l) => { if (l.includes("counter.fallback")) throw new Error("sink"); }, deliver: async (a) => { sent.push(a); }, store: flaky });
+  const t0 = T0();
+  securityEvent("mfa.failed", { account: "u_t" }, t0);
+  await _settled();
+  fail = false;
+  for (let i = 0; i < 3; i++) securityEvent("mfa.failed", { account: "u_t" }, t0 + 120_000 + i); // after the pause
+  await _settled();
+  assert.deepEqual(sent.map((a) => a.rule), ["mfa_failures"], "the shared counter still works afterwards");
+  assert.equal((await real.get<{ n: number }>("SELECT n FROM rate_limits WHERE key LIKE 'sec:mfa_failures|%'"))?.n, 3);
+  _testHooks(null);
+  await real.close();
+});
+
+test("MON-14 (SF-10) the wait after a response has a deadline, also while events keep arriving", async () => {
+  const { _settled, settleWithin } = await import("./security-events.ts");
+  const real = await memoryDb();
+  const slow = { get: async (sql: string, ...p: unknown[]) => { await new Promise((r) => setTimeout(r, 20)); return real.get(sql, ...p); }, run: (sql: string, ...p: unknown[]) => real.run(sql, ...p) } as unknown as Q;
+  _testHooks({ sink: () => {}, deliver: async () => {}, store: slow });
+  let i = 0;
+  const feed = setInterval(() => securityEvent("signin.failed", { account: `u_${i++}` }), 5);
+  await new Promise((r) => setTimeout(r, 30));
+  const t = Date.now();
+  await settleWithin(80);
+  const took = Date.now() - t;
+  assert.ok(took < 250, `returned after ${took} ms although events kept arriving`);
+  clearInterval(feed);
+  await _settled();
+  _testHooks(null);
+  await real.close();
+});
+
+test("MON-15 (SF-10) the queue is capped: keys beyond it are counted locally, at once", async () => {
+  const { _settled } = await import("./security-events.ts");
+  let release!: () => void;
+  const gate = new Promise((_, rej) => { release = () => rej(new Error("released")); });
+  const hung = { get: () => gate, run: () => gate } as unknown as Q;
+  const sent: Alert[] = [];
+  _testHooks({ sink: () => {}, deliver: async (a) => { sent.push(a); }, store: hung });
+  const t0 = T0();
+  for (let i = 0; i < 1100; i++) securityEvent("mfa.failed", { account: `u_fill${i}` }, t0);
+  securityEvent("mfa.failed", { account: "u_over" }, t0); securityEvent("mfa.failed", { account: "u_over" }, t0);
+  const raised = securityEvent("mfa.failed", { account: "u_over" }, t0);
+  assert.deepEqual(raised.map((a) => a.rule), ["mfa_failures"], "past the cap the third event alerts here, without the store");
+  release();
+  await _settled();
+  _testHooks(null);
+});
+
+test("MON-16 (SF-10) after a store failure, events skip the store for the pause and try it again after", async () => {
+  const { _settled } = await import("./security-events.ts");
+  let calls = 0;
+  const down = async () => { calls++; throw new Error("down"); };
+  _testHooks({ sink: () => {}, deliver: async () => {}, store: { get: down, run: down } as unknown as Q });
+  const t0 = T0();
+  securityEvent("mfa.failed", { account: "u_a" }, t0);
+  await _settled();
+  assert.equal(calls, 1);
+  for (const a of ["u_b", "u_c", "u_d"]) securityEvent("mfa.failed", { account: a }, t0 + 1_000);
+  await _settled();
+  assert.equal(calls, 1, "no further store attempts during the pause");
+  securityEvent("mfa.failed", { account: "u_e" }, t0 + 61_000);
+  await _settled();
+  assert.equal(calls, 2, "tried again after it");
+  _testHooks(null);
+});

@@ -44,8 +44,8 @@ put a small relay in front, or use a tool such as PagerDuty's or Opsgenie's gene
 
 - On PostgreSQL the counters are shared by every instance (the `rate_limits` table, one fixed window per rule and key), so a distributed attack on
   Vercel counts together. The alert is decided by a second counter: one alert per rule and key per 15 minutes, and one more for each tenfold increase
-  over the threshold (25 events page once; 250 page again). Counting runs after the response (`after()` in `route()`), at most one counter transaction
-  per instance at a time, queued events added into the next one; it never fails or decides a request, but it does use database connections.
+  over the threshold (25 events page once; 250 page again). Counting starts during the request; `after()` in `route()` keeps it alive for up to 5 seconds after the response. At most one counter transaction
+  per instance at a time, queued events added into the next one, at most 1,000 queued keys (more count locally), and 60 seconds of local counting after a store failure; it never fails or decides a request, but it does use database connections.
   The rules with threshold 1 (`audit_integrity`, `tenant_isolation_failure`) are counted in the process itself, at once, and may page once per instance.
   **Limit of the fixed window:** it is aligned to the clock, so a burst across a window edge can hold up to 2 x (threshold - 1) events and never alert.
   Example: 4 wrong second-factor codes in 20 seconds, 2 at 14:59:50 and 2 at 15:00:10, raise no alert (threshold 3), though the account lockout still

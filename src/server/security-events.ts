@@ -59,17 +59,26 @@ export function redact(f: Fields): Fields {
   return out;
 }
 
-interface State { hits: Map<string, number[]>; lastAlert: Map<string, number>; store?: Q | null; pending: Set<Promise<unknown>>; queue: Map<string, { r: Rule; n: number; now: number }>; flying?: boolean; warned?: number; sink?: (line: string) => void; deliver?: (a: Alert) => Promise<void> }
+interface State { hits: Map<string, number[]>; lastAlert: Map<string, number>; store?: Q | null; pending: Set<Promise<unknown>>; queue: Map<string, { r: Rule; n: number; now: number }>; flying?: boolean; warned?: number; downUntil?: number; sink?: (line: string) => void; deliver?: (a: Alert) => Promise<void> }
 const g = globalThis as { __tendSec?: State };
 const state: State = (g.__tendSec ??= { hits: new Map(), lastAlert: new Map(), pending: new Set(), queue: new Map() });
 /** Tests: capture log lines and deliveries instead of writing them. */
 export function _testHooks(h: { sink?: (line: string) => void; deliver?: (a: Alert) => Promise<void>; store?: Q } | null) {
-  state.sink = h?.sink; state.deliver = h?.deliver; state.store = h?.store; state.hits.clear(); state.lastAlert.clear(); state.warned = undefined;
+  state.sink = h?.sink; state.deliver = h?.deliver; state.store = h?.store; state.hits.clear(); state.lastAlert.clear(); state.warned = state.downUntil = undefined;
 }
 /** Tests: this instance's own state (what another serverless instance would not share), so two "instances" can be simulated on one database. */
-export function _newInstance() { state.hits.clear(); state.lastAlert.clear(); state.warned = undefined; }
+export function _newInstance() { state.hits.clear(); state.lastAlert.clear(); state.warned = state.downUntil = undefined; }
 /** Tests: wait for the counting that securityEvent started in the background. */
 export const _settled = async () => { while (state.pending.size) await Promise.allSettled([...state.pending]); };
+/** The same, for at most `ms` (route()'s after(): other requests' work on this instance must not keep one request alive for ever). */
+export async function settleWithin(ms: number) {
+  const end = Date.now() + ms;
+  while (state.pending.size && Date.now() < end) await Promise.race([Promise.allSettled([...state.pending]), new Promise((r) => setTimeout(r, Math.max(1, end - Date.now())).unref())]);
+}
+/** After a store failure, events count locally for this long without trying the store (each try can take its 10 s connect timeout). */
+const STORE_PAUSE = 60_000;
+/** Most keys waiting for the store; beyond it new keys count locally (bounded memory and bounded work under a flood of distinct keys). */
+const MAX_QUEUE = 1000;
 /** The database the counters are shared through (set when a PostgreSQL pool opens; null or unset: each process counts on its own). */
 export const setCounterStore = (q: Q | null) => { state.store = q; };
 const write = (o: unknown) => { const line = JSON.stringify(o); if (state.sink) state.sink(line); else console.warn(line); };
@@ -102,6 +111,7 @@ async function countShared(store: Q, r: Rule, id: string, n: number, now: number
   if (now - (state.lastAlert.get(key) ?? 0) < ALERT_EVERY) return null; // this instance already alerted, or saw that another did
   const first = (await spend(store, `secalert:${key}`, 1, { now, windowMs: ALERT_EVERY })).n === 1;
   state.lastAlert.set(key, now);
+  if (state.lastAlert.size > 1000) for (const [k, t] of state.lastAlert) if (now - t >= ALERT_EVERY) state.lastAlert.delete(k);
   return first ? { rule: r.rule, severity: r.severity, count: c.n, windowSeconds: r.windowSeconds, summary: r.summary(c.n), at: now } : null;
 }
 
@@ -115,21 +125,28 @@ function enqueue(r: Rule, id: string, now: number) {
   state.pending.add(p);
 }
 async function flush() {
-  while (state.queue.size) {
-    const [id, e] = state.queue.entries().next().value!;
-    state.queue.delete(id);
-    let alert: Alert | null = null;
-    try {
-      if (!state.store) throw new Error("no counter store");
-      alert = await countShared(state.store, e.r, id, e.n, e.now);
-    } catch {
-      // A failing store must neither fail nor change the request: this process counts instead (and may alert once on its own).
-      if (e.now - (state.warned ?? 0) > 5 * 60_000) { state.warned = e.now; write({ tend: "security", kind: "counter.fallback", severity: "medium", at: e.now, fields: {} }); }
-      for (let i = 0; i < Math.min(e.n, 1000); i++) alert = countLocal(e.r, id, e.now) ?? alert;
+  try {
+    while (state.queue.size) {
+      const [id, e] = state.queue.entries().next().value!;
+      state.queue.delete(id);
+      const paused = e.now < (state.downUntil ?? 0);
+      let alert: Alert | null = null;
+      try {
+        if (!state.store || paused) throw new Error("no counter store");
+        alert = await countShared(state.store, e.r, id, e.n, e.now);
+      } catch {
+        // A failing store must neither fail nor change the request: this process counts instead (and may alert once on its own).
+        if (!paused) {
+          state.downUntil = e.now + STORE_PAUSE;
+          if (e.now - (state.warned ?? 0) > 5 * 60_000) { state.warned = e.now; try { write({ tend: "security", kind: "counter.fallback", severity: "medium", at: e.now, fields: {} }); } catch { /* best effort */ } }
+        }
+        for (let i = 0; i < Math.min(e.n, 1000); i++) alert = countLocal(e.r, id, e.now) ?? alert;
+      }
+      try { if (alert) raise(alert); } catch { /* best effort */ }
     }
-    try { if (alert) raise(alert); } catch { /* best effort */ }
+  } finally {
+    state.flying = false; // also after a throw: the next event starts a new flight (no await since the last queue check on the normal path)
   }
-  state.flying = false; // no await since the last queue check: an event arriving now starts a new flight
 }
 
 /** Alert line at once; delivery is tracked in `pending` so that after() in route() keeps it alive. */
@@ -152,7 +169,7 @@ export function securityEvent(kind: string, fields: Fields = {}, now = Date.now(
       if (r.key && !r.key(fields)) continue; // a per-account (or per-session) rule needs that key: unknown ones are not lumped together
       const id = `${r.rule}|${r.key ? counterKey(r.key(fields)) : ""}`;
       // Threshold-1 rules (critical) are counted here, at once: they can fire outside any request, and nothing may delay or lose them.
-      if (state.store && r.threshold > 1) { enqueue(r, id, now); continue; }
+      if (state.store && r.threshold > 1 && now >= (state.downUntil ?? 0) && (state.queue.has(id) || state.queue.size < MAX_QUEUE)) { enqueue(r, id, now); continue; }
       const alert = countLocal(r, id, now);
       if (alert) { raise(alert); raised.push(alert); }
     }
