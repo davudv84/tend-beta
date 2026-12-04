@@ -111,7 +111,7 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       # Every test file that needs TEND_TEST_DATABASE_URL (found, not listed, so a new one cannot be forgotten), through the test gate: no skip
-      # of any kind is allowed here, and fewer than 44 tests fails.
+      # of any kind is allowed here, and fewer than 65 tests fails (the count in these files; the floor only goes up).
       # Time limits (step durations of green run #78 in brackets; every step here has one, so a hang fails in that step, not at 45 minutes):
       # the whole run takes 16-21 s and its slowest test 4 s; a test, or a file whose process never exits (run #98), is stopped after 2 minutes
       # and fails the gate by name.
@@ -119,7 +119,7 @@ jobs:
         timeout-minutes: 5
         env:
           TEND_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
-        run: node scripts/ci/test-gate.mjs --files "$(grep -l TEND_TEST_DATABASE_URL src/server/*.test.ts | tr '\n' ' ')" --min 44 --test-timeout 120000
+        run: node scripts/ci/test-gate.mjs --files "$(grep -l TEND_TEST_DATABASE_URL src/server/*.test.ts | tr '\n' ' ')" --min 65 --test-timeout 120000
       - name: Negative controls for the database layer (context freshness, search_path pinning must be caught when removed)
         timeout-minutes: 8 # [96 s]
         env:
