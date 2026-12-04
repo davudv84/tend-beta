@@ -42,13 +42,25 @@ const unit = [
   ...[
     ["M-24", "MCP proxy: a line it cannot parse reaches the server unchecked", 'catch { return send(output, rpcError(null, "not valid JSON", -32700)); }', "catch { return server.stdin.write(`${line}\\n`); }"],
     ["M-25", "MCP proxy: a JSON-RPC batch reaches the server unchecked", "    if (Array.isArray(msg)) {", "    if (Array.isArray(msg)) return server.stdin.write(`${line}\\n`);\n    if (false) {"],
-    ["M-26", "MCP proxy: a tools/call without an id reaches the server unchecked", '    if (msg.method !== "tools/call") return send(server.stdin, msg);', '    if (msg.method !== "tools/call" || msg.id === undefined) return server.stdin.write(`${line}\\n`);'],
-    ["M-27", "MCP proxy: an approved call is forwarded as the host's raw bytes, not what TEND checked", "      send(server.stdin, msg); // exactly what TEND was asked about, once", "      server.stdin.write(`${line}\\n`);"],
-    ["M-28", "MCP proxy: arguments with the same key twice are approved", "unsafe = duplicateKeys(line) ?", "unsafe = false ?"],
+    ["M-26", "MCP proxy: a tools/call without an id reaches the server unchecked", '    if (id === null) return send(output, rpcError(null, "a tools/call needs an id (a string or a whole number)"));', "    if (id === null) return server.stdin.write(`${line}\\n`);"],
+    ["M-27", "MCP proxy: an approved call is forwarded as the host's raw bytes, not what TEND checked", "      send(server.stdin, call); // exactly what TEND was asked about, once", "      server.stdin.write(`${line}\\n`);"],
+    ["M-28", "MCP proxy: arguments with the same key twice are approved", ": duplicateKeys(line) ?", ": false ?"],
     ["M-29", "MCP proxy: unsafe integers and infinite numbers are approved", ": inexact(msg.params) ?", ": false ?"],
   ].map(([id, why, find, to]) => ({ id, why, file: "examples/mcp-proxy/tend-mcp-proxy.mjs", find, to, tests: ["src/server/mcp-proxy.test.ts"] })),
   { id: "M-30", why: "hooks: NAME=dest; ... $NAME is sent to TEND with the destination shown as *** (SF-08)", file: "examples/hooks/tend-hooks.mjs", find: "hidden = hiddenName(raw); }", to: "hidden = undefined; }", tests: ["examples/hooks/tend-hooks.test.mjs"] },
   // SF-07: the shipped SDK files (what the behavioural tests load); the static check on examples/ is covered by the same test file.
+  // Security review of the fixes above: the hooks fail closed on any redacted assignment, the proxy binds the whole tools/call and cannot crash.
+  { id: "M-33", why: "hooks: a redacted assignment is refused only when its name is written again (the review's six indirection bypasses)", file: "examples/hooks/tend-hooks.mjs", find: "const hiddenName = (command) => [...command.matchAll(ASSIGNMENT)][0]?.[1].slice(0, -1);", to: "const hiddenName = (command) => [...command.matchAll(ASSIGNMENT)].map((m) => m[1].slice(0, -1)).find((name) => command.match(new RegExp(`(?<![A-Za-z0-9_])${name}(?![A-Za-z0-9_])`, \"g\")).length > 1);", tests: ["examples/hooks/tend-hooks.test.mjs"] },
+  ...[
+    ["M-34", "MCP proxy: params other than name, arguments and _meta are passed on without being checked", "unsafe = extra.length ? `parameters TEND does not check: ${extra.join(\", \").slice(0, 80)}` :", "unsafe ="],
+    ["M-35", "MCP proxy: the host's own params (all of _meta, invented keys) are forwarded instead of the rebuilt call", "      send(server.stdin, call); // exactly what TEND was asked about, once", "      send(server.stdin, msg);"],
+    ["M-36", "MCP proxy: a tools/call id that is not a safe integer (1e400, 1.5) is accepted", "Number.isSafeInteger(msg.id) ? msg.id : null;", "typeof msg.id === \"number\" ? msg.id : null;"],
+    ["M-37", "MCP proxy: a tools/call look-alike (Tools/call, trailing space) reaches the server ungated", '      if (typeof msg.method === "string" && msg.method.trim().toLowerCase() === "tools/call") return', "      if (false) return"],
+    ["M-41", "MCP proxy: an unsafe numeric id on a message other than tools/call is rounded and forwarded", '    if (typeof msg.id === "number" && id === null) return', "    if (false) return"],
+    ["M-38", "MCP proxy: a message too deep to re-serialise crashes the proxy", '      try { return send(server.stdin, msg); } catch { return send(output, rpcError(id, "a message nested too deeply to pass on")); }', "      return send(server.stdin, msg);"],
+  ].map(([id, why, find, to]) => ({ id, why, file: "examples/mcp-proxy/tend-mcp-proxy.mjs", find, to, tests: ["src/server/mcp-proxy.test.ts"] })),
+  { id: "M-39", why: "OpenAI-compatible adapter: a 307/308 re-sends the provider key and the conversation", file: "examples/adapters/openai-compatible.mjs", find: '        redirect: "error", // a 307/308', to: "        // a 307/308", tests: ["examples/adapters/sdk.test.mjs"] },
+  { id: "M-40", why: "claude-agent e2e: the admin token is re-sent on a redirect", file: "examples/claude-agent/e2e.mjs", find: "JSON.stringify({ token: TEND_ADMIN_TOKEN }), redirect: \"error\" });", to: "JSON.stringify({ token: TEND_ADMIN_TOKEN }) });", tests: ["examples/adapters/sdk.test.mjs"] },
   { id: "M-31", why: "JS SDK: the agent key follows a redirect", file: "public/sdk/tend.mjs", find: '        redirect: "error", // the key goes only to TEND_URL', to: "        // the key goes only to TEND_URL", tests: ["examples/adapters/sdk.test.mjs"] },
   { id: "M-32", why: "Python SDK: the agent key follows a redirect", file: "public/sdk/tend_gate.py", find: "            with _open(req, timeout=10) as res:", to: "            with urllib.request.urlopen(req, timeout=10) as res:", tests: ["examples/adapters/sdk.test.mjs"] },
   // needs real PostgreSQL (TEND_TEST_DATABASE_URL); without it the row-level security tests are skipped, so the mutation is not run
