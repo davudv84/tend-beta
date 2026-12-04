@@ -182,14 +182,19 @@ test("RBAC-9 (SF-11) the viewer sent to the client carries the member's role and
   assert.equal(anon.allowed, undefined);
 });
 
-test("RBAC-8 (SF-17) operator mutations are limited per session; reads are not counted", async () => {
+test("RBAC-8 (SF-17) operator mutations are limited per account (all its sessions share one budget); reads are not counted", async () => {
   const { OPERATOR_MUTATIONS_PER_MINUTE } = await import("./http.ts");
   const db = await memoryDb();
   const a = await founder(db, "owner8@example.com");
+  const a2 = await signIn(db, "owner8@example.com"); // a second session of the same user
   const b = await invited(db, a, "op8@example.com", "operator");
+  assert.notEqual(a.id, a2.id);
   const mutate = (s: { cookie: string }) => new Request("http://tend.test/api/v1/x", { method: "POST", headers: { host: "tend.test", cookie: `${sessionCookieName()}=${s.cookie}` } });
-  for (let i = 0; i < OPERATOR_MUTATIONS_PER_MINUTE; i++) assert.equal(await code(withRequestContext(() => requireOperator(mutate(a), db, "operate"))), "ok");
-  assert.equal(await code(withRequestContext(() => requireOperator(mutate(a), db, "operate"))), "rate_limited");
+  const call = (s: { cookie: string }) => code(withRequestContext(() => requireOperator(mutate(s), db, "operate")));
+  for (let i = 0; i < OPERATOR_MUTATIONS_PER_MINUTE; i++) assert.equal(await call(i % 2 ? a : a2), "ok");
+  assert.equal(await call(a), "rate_limited");
+  assert.equal(await call(a2), "rate_limited", "a new session does not bring a new budget");
   assert.equal(await code(withRequestContext(() => requireOperator(get(a.cookie), db, "view"))), "ok", "reads are not counted");
-  assert.equal(await code(withRequestContext(() => requireOperator(mutate(b), db, "operate"))), "ok", "another session has its own budget");
+  assert.equal(await call(b), "ok", "another user has their own budget");
 });
+

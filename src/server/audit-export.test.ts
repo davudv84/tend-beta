@@ -82,3 +82,20 @@ test("AUD-X3 documented limit: a local rewrite of a customer row that recomputes
   assert.equal((v as { brokenAt: number }).brokenAt, victim.seq + 1, "it breaks at the successor, which belongs to the other workspace");
   await db.close();
 });
+
+test("AUD-X4 the export request: page limits are validated, and the rate limit is per account, not per session", async () => {
+  const { auditExportPage, AUDIT_EXPORT_MAX_PAGE, AUDIT_EXPORTS_PER_MINUTE } = await import("./audit-export.ts");
+  const db = await memoryDb();
+  await two(db);
+  const get = (s: { userId: string | null; workspace: string }, q = "") => auditExportPage(db, s, `http://tend.test/api/v1/audit${q}`).then(() => "ok", (e: { code?: string }) => e.code);
+  const u = { userId: "user_1", workspace: "ws_a" };
+  assert.equal(await get(u, `?limit=${AUDIT_EXPORT_MAX_PAGE}`), "ok");
+  assert.equal(await get(u, `?limit=${AUDIT_EXPORT_MAX_PAGE + 1}`), "invalid_limit");
+  assert.equal(await get(u, "?limit=0"), "invalid_limit");
+  assert.equal(await get(u, "?after=-1"), "invalid_after");
+  assert.equal(await get(u, "?limit=abc"), "invalid_limit");
+  for (let i = 0; i < AUDIT_EXPORTS_PER_MINUTE; i++) await get(u);
+  assert.equal(await get(u), "rate_limited");
+  assert.equal(await get({ userId: "user_2", workspace: "ws_b" }), "ok", "another account has its own budget");
+  await db.close();
+});

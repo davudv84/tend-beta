@@ -184,8 +184,9 @@ export async function requireOperator(req: Request, db: Q, need: Need): Promise<
   // Every operator route goes through here, so this one check makes a read-only account read-only everywhere: it may look, never change.
   if (s.readOnly && req.method !== "GET" && req.method !== "HEAD") throw new HttpError(403, "read_only_account", "This is a read-only demo account with sample data. Nothing here can be changed.");
   authorize(s.role, need); // the workspace role, from the server-side account (src/server/rbac.ts)
-  // Every mutation takes the global event lock (SF-17). Two a second per session is far above a person clicking, so only a script reaches it.
-  if (req.method !== "GET" && req.method !== "HEAD") await limit(db, `operator:${s.id}`, OPERATOR_MUTATIONS_PER_MINUTE);
+  // Every mutation takes the global event lock (SF-17). Two a second is far above a person clicking, so only a script reaches it. Per account, not per
+  // session: sessions are free to open, so a per-session budget could be multiplied at will (the admin token has no account: it shares one budget).
+  if (req.method !== "GET" && req.method !== "HEAD") await limit(db, `operator:${s.userId ?? "admin"}`, OPERATOR_MUTATIONS_PER_MINUTE);
   bindWorkspace(s.workspace); // from the server-side session, never from the request
   return s;
 }
