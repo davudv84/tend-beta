@@ -366,19 +366,33 @@ export function startProxy({ command, args, gate, input = process.stdin, output 
       return send(output, ids.length ? ids.map((id) => rpcError(id, "batches are not accepted, send each message on its own")) : rpcError(null, "batches are not accepted"));
     }
     if (!msg || typeof msg !== "object") return send(output, rpcError(null, "not a JSON-RPC message"));
-    if (msg.method !== "tools/call") return send(server.stdin, msg);
-    if (typeof msg.id !== "string" && typeof msg.id !== "number") return send(output, rpcError(null, "a tools/call needs an id"));
+    const id = typeof msg.id === "string" || Number.isSafeInteger(msg.id) ? msg.id : null; // 1e400 would be written back as null
+    if (typeof msg.id === "number" && id === null) return send(output, rpcError(null, "this needs an id that is a string or a whole number up to 2^53"));
+    if (msg.method !== "tools/call") {
+      // A look-alike (Tools/call, "tools/call ") is refused: a lenient server might run it, and TEND never saw it.
+      if (typeof msg.method === "string" && msg.method.trim().toLowerCase() === "tools/call") return send(output, rpcError(id, "the method must be exactly tools/call"));
+      try { return send(server.stdin, msg); } catch { return send(output, rpcError(id, "a message nested too deeply to pass on")); }
+    }
+    if (id === null) return send(output, rpcError(null, "a tools/call needs an id (a string or a whole number)"));
+    const p = msg.params ?? {}, extra = Object.keys(p).filter((k) => !["name", "arguments", "_meta"].includes(k));
     let req, unsafe;
-    try { unsafe = duplicateKeys(line) ? "an object with the same key twice" : inexact(msg.params) ? "a number that cannot be passed on exactly" : ""; req = toRequest(msg.params); } catch { unsafe = "arguments TEND cannot check"; }
-    if (unsafe) return send(output, blocked(msg.id, unsafe));
-    if (!req) return send(output, blocked(msg.id, "tool name TEND cannot accept"));
+    try {
+      unsafe = extra.length ? `parameters TEND does not check: ${extra.join(", ").slice(0, 80)}` : duplicateKeys(line) ? "an object with the same key twice" : inexact(msg.params) ? "a number that cannot be passed on exactly" : "";
+      req = toRequest(msg.params);
+    } catch { unsafe = "arguments TEND cannot check"; }
+    if (unsafe) return send(output, blocked(id, unsafe));
+    if (!req) return send(output, blocked(id, "tool name TEND cannot accept"));
+    // What the server gets is rebuilt from what TEND checked. Of _meta only progressToken goes on (the field the spec defines for a request; it
+    // changes no result): binding the rest into the hash would have a person approve values the approval does not show.
+    const pt = p._meta?.progressToken;
+    const call = { jsonrpc: "2.0", id, method: "tools/call", params: { name: p.name, arguments: p.arguments ?? {}, ...((typeof pt === "string" || typeof pt === "number") && { _meta: { progressToken: pt } }) } };
     let response;
     const out = await gate.run(req, () => new Promise((resolve) => {
-      pending.set(msg.id, resolve);
-      send(server.stdin, msg); // exactly what TEND was asked about, once
+      pending.set(id, resolve);
+      send(server.stdin, call); // exactly what TEND was asked about, once
     }).then((r) => { response = r; if (r.error || r.result?.isError) throw new Error("tool reported an error"); return "ok"; }));
     if (response) return send(output, response); // the server's own answer, whatever it was
-    send(output, blocked(msg.id, `${out.outcome}${out.reason ? `: ${out.reason}` : ""}${out.detail ? `; ${out.detail}` : ""}`));
+    send(output, blocked(id, `${out.outcome}${out.reason ? `: ${out.reason}` : ""}${out.detail ? `; ${out.detail}` : ""}`));
   }).on("close", () => server.stdin.end());
   return server;
 }

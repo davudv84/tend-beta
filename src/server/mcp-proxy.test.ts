@@ -241,3 +241,32 @@ test("a tools/call with a value the approval cannot show exactly is refused: uns
     assert.deepEqual(s.calls(), ["read_file"], "only the clean call reached the server");
   } finally { await s.close(); }
 });
+
+// Security review of e514ec4 (F2, F3 and the method look-alikes): the whole tools/call is bound, and no message can crash the proxy.
+test("only what TEND checked reaches the server: no unchecked params, no inexact id, no tools/call look-alike, and a deep message cannot crash the proxy", async () => {
+  const s = await setup([{ tool: "read_file", action: "call", effect: "allow" }]);
+  try {
+    const call = (id: string, params: string) => `{"jsonrpc":"2.0","id":${id},"method":"tools/call","params":${params}}`;
+    const [task] = await s.raw(call("40", '{"name":"read_file","arguments":{"path":"a"},"task":{"ttl":1}}'));
+    assert.ok(isError(task as Record<string, unknown>) && /parameters TEND does not check: task/.test(text(task as Record<string, unknown>)), JSON.stringify(task));
+    const [meta] = await s.raw(call("41", '{"name":"read_file","arguments":{"path":"a"},"_meta":{"progressToken":"p1","vendor/x":{"run":"other"}}}'));
+    assert.equal(text(meta as Record<string, unknown>), "did read_file");
+    assert.equal(s.received().at(-1), '{"jsonrpc":"2.0","id":41,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"a"},"_meta":{"progressToken":"p1"}}}', "of _meta only progressToken goes on");
+    for (const id of ["1e400", "1.5", "9007199254740993"]) {
+      const [r] = await s.raw(call(id, '{"name":"read_file","arguments":{}}'));
+      assert.deepEqual([(r as { id: unknown }).id, /needs an id/.test((r as { error?: { message: string } }).error?.message ?? "")], [null, true], `id ${id}: ${JSON.stringify(r)}`);
+    }
+    const [ping] = await s.raw('{"jsonrpc":"2.0","id":9007199254740993,"method":"ping"}');
+    assert.deepEqual([(ping as { id: unknown }).id, (ping as { error?: { code: number } }).error?.code], [null, -32600], "an unsafe id is refused on any message, not rounded");
+    for (const [id, method] of [[50, "Tools/call"], [51, "tools/call "], [52, " TOOLS/CALL"]] as const) {
+      const [r] = await s.raw(JSON.stringify({ jsonrpc: "2.0", id, method, params: { name: "read_file", arguments: {} } }));
+      assert.deepEqual([(r as { id: unknown }).id, (r as { error?: { code: number } }).error?.code], [id, -32600], `${method}: ${JSON.stringify(r)}`);
+    }
+    const deep = 200_000;
+    const [d] = await s.raw(`{"jsonrpc":"2.0","id":60,"method":"ping","params":{"a":${"[".repeat(deep)}${"]".repeat(deep)}}}`);
+    assert.deepEqual([(d as { id: unknown }).id, (d as { error?: { code: number } }).error?.code], [60, -32600], "answered, not crashed");
+    assert.equal(((await s.rpc("tools/list")).result as { tools: unknown[] }).tools.length, 1, "the proxy still runs");
+    assert.deepEqual(s.calls(), ["read_file"], "only the clean call ran");
+    assert.deepEqual(s.received().filter((l) => /tools\/call/i.test(l)).length, 1, `the server saw: ${s.received().filter((l) => /tools\/call/i.test(l)).join(" | ")}`);
+  } finally { await s.close(); }
+});
