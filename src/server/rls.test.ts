@@ -549,3 +549,22 @@ test("RLS-15 the production incident: a release started with only the owner logi
     await admin.end().catch(() => {});
   }
 });
+
+test("RLS-16 shared alert counters under the restricted login: they count from any tenant's request and with no context, hold only hashed keys, and give one alert", { skip }, async () => {
+  const { securityEvent, _testHooks, _newInstance, _settled } = await import("./security-events.ts");
+  const w = await world();
+  const sent: string[] = [];
+  try {
+    _testHooks({ sink: () => {}, deliver: async (a) => { sent.push(a.rule); }, store: w.db });
+    const t0 = Math.floor(Date.now() / 900_000) * 900_000 + 1_000;
+    const ev = (i: number) => { _newInstance(); securityEvent("mfa.failed", { account: "ua-raw-id" }, t0 + i); };
+    await asTenant("wa", async () => ev(0)); // from a request of one tenant
+    await asTenant("wb", async () => ev(1)); // from a request of another
+    await noContext(async () => ev(2)); // and outside any request
+    await _settled();
+    assert.deepEqual(sent, ["mfa_failures"], "three events on three 'instances' and contexts: one alert");
+    const keys = (await asSystem(() => w.db.all<{ key: string }>("SELECT key FROM rate_limits WHERE key LIKE 'sec%'"))).map((r) => r.key);
+    assert.ok(keys.length >= 2 && keys.every((k) => /^sec(alert)?:mfa_failures\|[0-9a-f]{16}$/.test(k)), `only a rule and a hash: ${keys.join(", ")}`);
+    assert.ok(!keys.join().includes("ua-raw-id"));
+  } finally { _testHooks(null); await w.close(); }
+});

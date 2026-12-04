@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import { passwordSignIn, register } from "./accounts.ts";
-import { memoryDb } from "./db.ts";
+import { memoryDb, type Q } from "./db.ts";
 import { route, HttpError } from "./http.ts";
 import { setActor } from "./db-context.ts";
 import { deliverAlert, redact, securityEvent, _testHooks, type Alert } from "./security-events.ts";
@@ -85,4 +85,54 @@ test("MON-4 delivery: an alert reaches a webhook over HTTP with only the alert i
     assert.ok(lines.some((l) => l.kind === "alert.delivery_failed"), "a refused delivery is itself logged");
     await deliverAlert(alert, "http://127.0.0.1:1/nothing-listens").catch(() => "thrown");
   } finally { srv.close(); _testHooks(null); }
+});
+
+test("MON-8 (SF-10) two instances that share a database together cross a threshold neither crosses alone, and raise one alert", async () => {
+  const { _newInstance, _settled } = await import("./security-events.ts");
+  const shared = await memoryDb();
+  const { sent } = capture();
+  _testHooks({ sink: () => {}, deliver: async (a) => { sent.push(a); }, store: shared });
+  const t0 = Math.floor(Date.now() / 900_000) * 900_000 + 1_000; // inside one 15-minute window
+  const wrong = { account: "u_victim" };
+  _newInstance(); // instance A
+  securityEvent("mfa.failed", wrong, t0); securityEvent("mfa.failed", wrong, t0 + 1);
+  await _settled();
+  assert.equal(sent.length, 0, "2 of 3: under the threshold");
+  _newInstance(); // instance B: its own memory knows nothing of A's two
+  securityEvent("mfa.failed", wrong, t0 + 2);
+  await _settled();
+  assert.deepEqual(sent.map((a) => [a.rule, a.count]), [["mfa_failures", 3]], "the third, on the other instance, reaches the shared threshold");
+  _newInstance(); // instance C keeps going: still one alert for the window
+  for (let i = 0; i < 5; i++) securityEvent("mfa.failed", wrong, t0 + 10 + i);
+  _newInstance();
+  securityEvent("mfa.failed", wrong, t0 + 20);
+  await _settled();
+  assert.equal(sent.length, 1, "one alert, not one per instance");
+  securityEvent("mfa.failed", { account: "u_other" }, t0 + 30);
+  await _settled();
+  assert.equal(sent.length, 1, "another account has its own counter");
+  _testHooks(null);
+  await shared.close();
+});
+
+test("MON-9 a failing counter store never breaks the caller: the event is logged, this process counts instead, and sign-in answers as usual", async () => {
+  const { _settled } = await import("./security-events.ts");
+  const { sent, lines } = capture();
+  const down = async () => { throw new Error("store down"); };
+  const broken = { get: down, run: down, all: down } as unknown as Q;
+  _testHooks({ sink: (l) => lines.push(JSON.parse(l)), deliver: async (a) => { sent.push(a); }, store: broken });
+  assert.doesNotThrow(() => securityEvent("mfa.failed", { account: "u_x" }));
+  const db = await memoryDb();
+  const req = () => new Request("http://tend.test/api/account/sign-in", { method: "POST", headers: { host: "tend.test", "x-forwarded-for": `10.8.${Math.floor(Math.random() * 250)}.1` } });
+  await register(db, req(), { email: "mon9@example.com", password: "correct horse battery" });
+  const code = async () => { try { await passwordSignIn(db, req(), { email: "mon9@example.com", password: "wrong password" }); return "ok"; } catch (e) { return (e as { code?: string }).code; } };
+  const first = await code();
+  assert.notEqual(first, "ok");
+  for (let i = 0; i < 2; i++) await code();
+  securityEvent("mfa.failed", { account: "u_x" }); securityEvent("mfa.failed", { account: "u_x" });
+  await _settled();
+  assert.ok(lines.some((l) => l.kind === "signin.failed"), "events are still logged");
+  assert.deepEqual(sent.map((a) => a.rule), ["mfa_failures"], "with the store down this process alerts on its own count");
+  _testHooks(null);
+  await db.close();
 });
