@@ -10,11 +10,14 @@ the hardened build, and the build log shows "Deployment check passed" only on a 
 
 ## 1. Which commit is running
 
-TEND does not report its commit. `/api/health` has no commit field (below), and no page shows one. Use the provider:
+**(after T-20 is integrated)** `GET /api/health` has a `commit` field: the deployed git sha, or `null` when it is not set. Compare it with the
+sha you expect (`git log`, or the merged pull request). A `null` or a different sha means: do not trust the deployment, and fall back to the
+provider's page below. On a build without T-20 (including production e8678bb) the field is absent, `/api/health` has no commit field, and no page
+shows one, so use the provider:
 
 - Vercel: the deployment's page shows the Git commit it was built from, and the build log starts with the deployment check
-  (`TEND deployment check (VERCEL_ENV=..., branch ...)`, `scripts/deploy-check.mjs`). That is the source of truth; **UNVERIFIED** from the
-  outside by any TEND endpoint.
+  (`TEND deployment check (VERCEL_ENV=..., branch ...)`, `scripts/deploy-check.mjs`). That is the source of truth. Without T-20, **UNVERIFIED**
+  from the outside by any TEND endpoint.
 - Compare that commit with the one you expect (`git log`, or the merged pull request).
 
 ## 2. `/api/health`
@@ -27,8 +30,9 @@ TEND does not report its commit. `/api/health` has no commit field (below), and 
 | `schema` | highest applied migration number (`schema_migrations`) |
 | `storage` | `postgres` or `embedded`. A production deployment should say `postgres`; `embedded` is the single-process local database |
 | `tls` | only with PostgreSQL: how the database certificate is checked (`tlsMode`, `src/server/db.ts`) |
+| `commit` | (after T-20 is integrated) the deployed git sha, or `null` when unset |
 
-It does not report the commit, the isolation state or the role split. Those come from the start-up self-test (section 4), which refuses
+It does not report the isolation state or the role split. Those come from the start-up self-test (section 4), which refuses
 to start rather than reporting.
 
 ## 3. Security headers and CSP
@@ -67,7 +71,7 @@ For the CSP in a real browser, run from a checkout: `node --no-warnings redteam/
 
 | Check | How | Expected |
 |---|---|---|
-| Commit is the one you intended | provider's deployment page | matches |
+| Commit is the one you intended | `GET /api/health` `commit` (after T-20 is integrated); otherwise the provider's deployment page | matches the expected sha |
 | Health | `GET /api/health` | `ok: true`, `storage: "postgres"`, `schema` equal to the migrations in the build |
 | Outside check | `node scripts/hosted-check.mjs <url>` | `0 failed` |
 | Experimental pages hidden | `GET /sanctuary` | 404 |
