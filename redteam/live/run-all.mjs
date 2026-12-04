@@ -19,6 +19,8 @@ const ADMIN = `rt_admin_${randomBytes(24).toString("hex")}`;
 const server = await startIsolatedServer({ root, env: { TEND_ADMIN_TOKEN: ADMIN, TEND_DATA_DIR: path.join(work, "data"), TEND_GATEWAY_NOTES_DIR: notes, TEND_GATEWAY_PAYMENTS_KEY: `rt_pay_${randomBytes(16).toString("hex")}` } });
 const env = { ...process.env, RT_BASE: server.url, RT_DATA: path.join(work, "data"), RT_ADMIN_TOKEN: ADMIN };
 let broken = 0, held = 0;
+// RT_ONLY=setup.mjs,xss-ui.mjs runs just those phases and no fuzzing (the --ui mutation controls use it).
+const only = process.env.RT_ONLY?.split(",");
 // Asynchronously, not with spawnSync: while a phase runs this process must keep reading the server's stdout/stderr. Node writes to pipes
 // synchronously on Linux, so a server whose log pipe is not drained blocks in console.warn once 64 KB are waiting, and its requests hang.
 const runAsync = (file) => new Promise((resolve) => {
@@ -41,13 +43,13 @@ const run = async (file) => {
 try {
   // Wait a minute between the scripts that share per-minute budgets? Each uses its own agents; the sign-in flood runs last.
   // xss-ui.mjs and its negative control need Chromium and playwright: without them they report INCONCLUSIVE, which fails this run.
-  for (const f of ["setup.mjs", "phase1-policy.mjs", "phase1-approvals.mjs", "phase1-central.mjs", "phase1-gateway.mjs", "xss-detect-control.mjs", "xss-ui.mjs", "phase2-web.mjs"]) await run(f);
+  for (const f of ["setup.mjs", "phase1-policy.mjs", "phase1-approvals.mjs", "phase1-central.mjs", "phase1-gateway.mjs", "xss-detect-control.mjs", "xss-detect-evasion.mjs", "xss-ui.mjs", "phase2-web.mjs"].filter((f) => !only || only.includes(f))) await run(f);
 } finally {
   if (process.env.RT_SERVER_LOG) writeFileSync(process.env.RT_SERVER_LOG, server.output()); // the server's own output, for debugging a run
   await server.stop();
 }
-const fuzz = spawnSync(process.execPath, ["--no-warnings", path.join(here, "fuzz-policy.mjs")], { encoding: "utf8", cwd: root, env: { ...process.env, N: "10000" } });
+const fuzz = only ? { stdout: "" } : spawnSync(process.execPath, ["--no-warnings", path.join(here, "fuzz-policy.mjs")], { encoding: "utf8", cwd: root, env: { ...process.env, N: "10000" } });
 console.log("\n=== fuzz-policy.mjs\n" + fuzz.stdout);
-for (const k of ["summary", "typeNum", "crash", "fp", "monoRule", "list", "hidden", "twin"]) if (!new RegExp(`${k}\\s+violations=0`).test(fuzz.stdout)) { console.log(`FUZZ VIOLATION in ${k}`); broken++; }
+if (!only) for (const k of ["summary", "typeNum", "crash", "fp", "monoRule", "list", "hidden", "twin"]) if (!new RegExp(`${k}\\s+violations=0`).test(fuzz.stdout)) { console.log(`FUZZ VIOLATION in ${k}`); broken++; }
 console.log(`\nHELD=${held} BROKEN/INCONCLUSIVE=${broken}`);
 process.exit(broken ? 1 : 0);

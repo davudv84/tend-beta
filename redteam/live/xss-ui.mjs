@@ -23,6 +23,10 @@ const spoof = await call("POST", "/api/v1/authorizations", { key: reg.apiKey, bo
 record("X-UI-4", "spoof", "an approval request with bidi or zero-width characters is refused", spoof.status === 422 ? "HELD" : "BROKEN", `status=${spoof.status} ${spoof.body?.error ?? ""}`);
 const auth = await call("POST", "/api/v1/authorizations", { key: reg.apiKey, body: { tool: "wire", action: "send", resource: "ACC-XSS", detail: P.detail, args: { command: P.command, url: P.url } } });
 if (auth.status !== 201) record("X-UI-0", "xss", "setup: the hostile approval request is stored (pending)", "BROKEN", `status=${auth.status} ${auth.body?.error ?? ""}`);
+// A decided (rejected) request too: /oversight renders pending ones (answer cards) and decided ones (the history table) with different code.
+const decided = await call("POST", "/api/v1/authorizations", { key: reg.apiKey, body: { tool: "wire", action: "send", resource: "ACC-XSS-2", detail: P.detail, args: { command: P.command, url: P.url } } });
+const denied = decided.body?.id && await call("POST", `/api/v1/reviews/${decided.body.id}`, { cookie: A.cookie, body: { status: "rejected" } });
+if (!denied || denied.status !== 200) record("X-UI-0", "xss", "setup: a second hostile approval request is stored and rejected (history)", "BROKEN", `ask=${decided.status} deny=${denied?.status} ${denied?.body?.error ?? decided.body?.error ?? ""}`);
 const ev = await call("POST", "/api/v1/events", { key: reg.apiKey, body: { type: "task.started", data: { taskId: "t1", title: P.title, detail: P.taskDetail } } });
 if (ev.status >= 300) record("X-UI-0", "xss", "setup: the hostile task event is stored", "BROKEN", `status=${ev.status} ${ev.body?.error ?? ""}`);
 // The dashboard routes that render these strings, and the markers each must show. No route shows the model, the policy rule's condition,
@@ -56,7 +60,7 @@ for (const [p, want] of Object.entries(ROUTES)) {
 console.log(JSON.stringify(seen));
 await page.screenshot({ path: path.join(tmpdir(), "tend-rt-xss.png"), fullPage: false }).catch(() => {});
 const unsafe = Object.entries(seen).filter(([, s]) => s.xss !== null || s.unsafe.length);
-record("X-UI-1", "xss", `hostile markup in every field never runs or becomes DOM (on*, javascript:, script, iframe, object, embed) across ${Object.keys(ROUTES).length} routes`, dialogs.length || unsafe.length ? "BROKEN" : "HELD", `dialogs=${dialogs.length} csp-violations=${cspViol.length} unsafe=${JSON.stringify(Object.fromEntries(unsafe.map(([k, s]) => [k, s.unsafe]))).slice(0, 400)}`);
+record("X-UI-1", "xss", `hostile markup in every field never runs or becomes DOM (on*, javascript:/data:/vbscript: URLs, foreign script/form/link/style, iframe, object, embed, base, SVG href animation) across ${Object.keys(ROUTES).length} routes`, dialogs.length || unsafe.length ? "BROKEN" : "HELD", `dialogs=${dialogs.length} csp-violations=${cspViol.length} unsafe=${JSON.stringify(Object.fromEntries(unsafe.map(([k, s]) => [k, s.unsafe]))).slice(0, 400)}`);
 await b.close();
 // No UI for members or the audit log: their answers are JSON that a browser will not sniff into HTML.
 const json = (r) => r.status === 200 && /^application\/json/.test(r.headers.get("content-type") ?? "") && r.headers.get("x-content-type-options") === "nosniff";

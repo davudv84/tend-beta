@@ -4,6 +4,7 @@
 // restored tree must be byte-identical to git). A mutation that the tests do NOT notice is reported as UNDETECTED and fails the run.
 //   node redteam/mutation-controls.mjs            unit-level mutations (fast, embedded database; with TEND_TEST_DATABASE_URL also the PostgreSQL ones)
 //   node redteam/mutation-controls.mjs --routes   route mutations: production build + tenant matrix (about 1 minute each)
+//   node redteam/mutation-controls.mjs --ui       UI mutations: production build + xss-ui on the real pages (needs Chromium and playwright)
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -50,6 +51,11 @@ const routes = [
   { id: "M-R1", why: "reviews route: the workspace check on the id is removed (any operator can approve any tenant's request)", file: "src/app/api/v1/reviews/[id]/route.ts", find: "  await reviewInWorkspace(db, workspace, id);\n", to: "" },
   { id: "M-R2", why: "agent keys route: the workspace check is removed (any operator can rotate/revoke any tenant's key)", file: "src/app/api/v1/agents/[id]/keys/route.ts", find: "  await agentInWorkspace(db, workspace, id);\n  // Optional", to: "  // Optional" },
 ];
+// A view that renders agent-written text as HTML: xss-ui must report BROKEN on the real page (cookie, routes, waits after hydration),
+// which its control pages cannot show. The mutation lives only here; product code never has it.
+const ui = [
+  { id: "M-U1", why: "oversight: an approval's detail is rendered as HTML (dangerouslySetInnerHTML) instead of text", file: "src/app/(next)/oversight/view.tsx", find: "{a.detail ? <>{a.detail}<span", to: "{a.detail ? <><span dangerouslySetInnerHTML={{ __html: a.detail }} /><span" },
+];
 const run = (files) => spawnSync(process.execPath, T(...files), { cwd: root, encoding: "utf8", timeout: 300_000 });
 let undetected = 0;
 const results = [];
@@ -77,6 +83,18 @@ if (process.argv.includes("--routes")) {
     return failed ? "DETECTED (tenant matrix fails)" : "UNDETECTED: the tenant matrix still passes";
   });
   spawnSync("npm", ["run", "build"], { cwd: root, encoding: "utf8", timeout: 400_000 }); // rebuild the real tree
+} else if (process.argv.includes("--ui")) {
+  for (const m of ui) await mutate(m, async () => {
+    const b = spawnSync("npm", ["run", "build"], { cwd: root, encoding: "utf8", timeout: 900_000 });
+    if (b.status !== 0) return "INVALID: the mutated tree did not build (tested nothing)";
+    const r = spawnSync(process.execPath, ["redteam/live/run-all.mjs"], { cwd: root, encoding: "utf8", timeout: 900_000, env: { ...process.env, RT_ONLY: "setup.mjs,xss-ui.mjs", RT_VERBOSE: "1" } });
+    // Detected only if the DOM check fails while the page still rendered (oversight showed its markers) and nothing else broke.
+    const out = r.stdout ?? "", others = (out.match(/^\[(BROKEN|INCONCLUSIVE)[^\]]*\] (?!X-UI-1 ).*/gm) ?? []);
+    if (others.length) return `INVALID: other checks failed too (${others[0].slice(0, 60)})`;
+    if (!/^\[HELD\s*\] X-UI-2 \/oversight /m.test(out)) return "INVALID: /oversight did not render its markers (tested nothing)";
+    return /^\[BROKEN\] X-UI-1 /m.test(out) ? "DETECTED (xss-ui X-UI-1 fails)" : "UNDETECTED: xss-ui still passes";
+  });
+  spawnSync("npm", ["run", "build"], { cwd: root, encoding: "utf8", timeout: 900_000 }); // rebuild the real tree
 } else {
   const base = run([U, P, "src/server/hardening.test.ts", "src/server/config-hardening.test.ts"]);
   if (base.status !== 0) { console.log("The unmutated tree already fails these tests; fix that first.\n" + base.stdout.split("\n").filter((l) => /^not ok/.test(l)).join("\n")); process.exit(2); }
@@ -88,7 +106,7 @@ if (process.argv.includes("--routes")) {
     return r.status !== 0 && failing > 0 ? `DETECTED (${failing} test(s) fail)` : r.status !== 0 ? "INVALID: the run failed without any failing test (crash or setup error)" : "UNDETECTED: the tests still pass";
   });
 }
-for (const f of [...unit, ...routes].map((m) => m.file)) if (!sameAsGit(f) && !process.env.MUTATION_ALLOW_DIRTY) { /* a file may legitimately differ from git if it has uncommitted work */ }
+for (const f of [...unit, ...routes, ...ui].map((m) => m.file)) if (!sameAsGit(f) && !process.env.MUTATION_ALLOW_DIRTY) { /* a file may legitimately differ from git if it has uncommitted work */ }
 console.log("\n" + results.map(([id, v, why]) => `${id.padEnd(6)} ${v.padEnd(44)} ${why}`).join("\n"));
 console.log(`\n${results.length - undetected}/${results.length} mutations detected`);
 process.exit(undetected ? 1 : 0);
