@@ -89,10 +89,10 @@ const fit = (s, max) => {
   return `${s.slice(0, keep).trimEnd()}${more(s.length - keep)}`;
 };
 const oneLine = (s, max) => fit(flat(s), max);
-// A secret-looking assignment is shown as NAME=***. If the command names NAME again (NAME=evil.example; curl https://$NAME/), that *** would hide
-// what runs from the rules and from the person approving, so such a command is refused instead (showing the value could expose a real secret).
-const hiddenName = (command) => [...command.matchAll(ASSIGNMENT)].map((m) => m[1].slice(0, -1))
-  .find((name) => command.match(new RegExp(`(?<![A-Za-z0-9_])${name}(?![A-Za-z0-9_])`, "g")).length > 1);
+// A secret-looking assignment is shown as NAME=***, and the command can read that value back in ways no text check sees (${!x}, env, eval,
+// a child process), so NAME=evil.example; ... would hide the destination from the rules and the person approving. Any shell command whose
+// assignment was redacted is refused (fail closed); showing the value instead could expose a real secret.
+const hiddenName = (command) => [...command.matchAll(ASSIGNMENT)][0]?.[1].slice(0, -1);
 // What the rules test is never cut: a command, path or URL longer than this is not checked by halves, it is refused.
 export const LIMITS = { command: 3000, path: 1000, url: 1000 };
 const safeId = (s) => String(s ?? "").replace(/[^A-Za-z0-9_.:-]/g, "_").slice(0, 64) || "unknown";
@@ -270,7 +270,7 @@ export async function runHook(host, input, { out = (s) => process.stdout.write(s
     sweepState(host);
     const { tooLong, hidden, ...request } = toRequest(String(input.tool_name ?? "unknown"), input.tool_input, input.cwd ?? input.workspace_roots?.[0] ?? "");
     if (tooLong) return deny(`TEND blocked this: it is ${tooLong} characters long, more than TEND checks in full. Nothing ran. Split it into shorter steps.`);
-    if (hidden) return deny(`TEND blocked this: it sets ${hidden} to a value that looks like a secret and then uses ${hidden}, so TEND's rules and the person approving would see *** instead of what runs. Nothing ran. Put the value in the environment before starting the assistant.`);
+    if (hidden) return deny(`TEND blocked this: it sets ${hidden} to a value that looks like a secret, so TEND's rules and the person approving would see *** instead of what runs. Nothing ran. Set ${hidden} outside the command instead: in the environment before starting the assistant, or in a file the command reads.`);
     const r = await decide(cfg, request, { idempotencyKey: input.tool_use_id, waitMs, pollMs });
     if (!r.allow) return deny(r.reason);
     remember(host, input.tool_use_id, r.id);
