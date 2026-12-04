@@ -2113,7 +2113,7 @@ export const de: Dict = {
     members: {
       title: "Mitglieder", sub: "Die Personen in diesem Arbeitsbereich und ihre Rollen. Der Server prüft jede Änderung; niemand kann eine höhere Rolle vergeben als die eigene.",
       invited: "eingeladen", invite: "Einladen", revoke: "Einladung zurückziehen", remove: "Entfernen", email: "E-Mail-Adresse", role: "Rolle",
-      roleOf: (email: string) => `Rolle von ${email}`, roles: { viewer: "Betrachter", operator: "Betreiber", admin: "Admin", owner: "Inhaber" },
+      roleOf: (email: string) => `Rolle von ${email}`, roles: { viewer: "Betrachter", operator: "Betreiber", admin: "Administrator", owner: "Inhaber" },
     },
     twoStep: {
       title: "Anmeldung in zwei Schritten", sub: "Nach Ihrem Passwort fragt TEND zusätzlich nach einem Code aus einer Authenticator-App (zum Beispiel 1Password, Google Authenticator oder Authy).",
