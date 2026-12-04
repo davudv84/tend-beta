@@ -1,6 +1,5 @@
 // Experimental surfaces (Sanctuary, reflections, research, check-ins, Labs, the prototype page) belong to the simulated demo. They are
-// reachable only while the demo is on (TEND_DEMO, default on); customer and beta deployments run with TEND_DEMO=0 (scripts/beta-config.mjs,
-// docs/deployment-checklist.md), where each of them answers 404 from its own layout.tsx (Next skips the proxy for prefetches, so not the proxy).
-import { config } from "../server/config.ts";
+// hidden unless TEND_EXPERIMENTAL=1 is set explicitly (fail closed: unset, or TEND_DEMO alone, shows nothing). Never set it in a customer or
+// beta deployment (docs/deployment-checklist.md). Each route answers 404 from its own layout.tsx (Next skips the proxy for prefetches).
 
-export const experimentalEnabled = () => config.demo;
+export const experimentalEnabled = () => process.env.TEND_EXPERIMENTAL === "1";

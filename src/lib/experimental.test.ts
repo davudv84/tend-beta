@@ -6,15 +6,19 @@ import { experimentalEnabled } from "./experimental.ts";
 
 const ROUTES = ["(next)/sanctuary", "(next)/reflections", "(next)/research", "(next)/labs", "(next)/check-ins", "prototype"];
 
-test("the experimental surfaces are on only while the demo is on", () => {
-  const was = process.env.TEND_DEMO;
+test("the experimental surfaces are off unless TEND_EXPERIMENTAL=1; TEND_DEMO alone does not show them", () => {
+  const was = { x: process.env.TEND_EXPERIMENTAL, d: process.env.TEND_DEMO };
+  const set = (k: string, v: string | undefined) => { if (v === undefined) delete process.env[k]; else process.env[k] = v; };
   try {
-    process.env.TEND_DEMO = "0";
-    assert.equal(experimentalEnabled(), false);
-    delete process.env.TEND_DEMO;
+    set("TEND_EXPERIMENTAL", undefined); set("TEND_DEMO", undefined);
+    assert.equal(experimentalEnabled(), false, "unset");
+    set("TEND_DEMO", "1");
+    assert.equal(experimentalEnabled(), false, "TEND_DEMO=1 alone");
+    for (const v of ["0", "true", ""]) { set("TEND_EXPERIMENTAL", v); assert.equal(experimentalEnabled(), false, `TEND_EXPERIMENTAL=${v}`); }
+    set("TEND_EXPERIMENTAL", "1"); set("TEND_DEMO", "0");
     assert.equal(experimentalEnabled(), true);
   } finally {
-    if (was === undefined) delete process.env.TEND_DEMO; else process.env.TEND_DEMO = was;
+    set("TEND_EXPERIMENTAL", was.x); set("TEND_DEMO", was.d);
   }
 });
 
