@@ -79,9 +79,10 @@ test("every request that carries an agent key in the shipped examples refuses re
     const text = readFileSync(path.join(root, "examples", f), "utf8");
     for (const m of text.matchAll(/\bfetch\(/g)) {
       const call = text.slice(m.index, text.indexOf("});", m.index));
-      if (/Bearer \$\{(key|KEY|cfg\.key)\}/.test(call)) { seen++; assert.match(call, /redirect: "error"/, `${f}: a fetch with the agent key that may follow a redirect`); }
+      // The agent key, a provider key with the conversation (openai-compatible), the admin token or the operator session (claude-agent/e2e).
+      if (/Bearer \$\{(key|KEY|cfg\.key|apiKey)\}|TEND_ADMIN_TOKEN|headers: op\b/.test(call)) { seen++; assert.match(call, /redirect: "error"/, `${f}: a fetch with a credential that may follow a redirect`); }
     }
   }
-  assert.ok(seen >= 4, `found ${seen} agent-key requests`);
+  assert.ok(seen >= 7, `found ${seen} requests with a credential`);
   assert.ok(!/urlopen\(/.test(readFileSync(path.join(root, "examples/python/tend_gate.py"), "utf8")), "tend_gate.py uses its no-redirect opener only");
 });
