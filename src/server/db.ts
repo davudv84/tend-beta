@@ -776,6 +776,9 @@ export async function postgres(url: string): Promise<DB> {
   // PgBouncer, which Neon's pooled connections go through, refuses unknown ones and the connection would fail. So: the server-side limits are
   // set with SET LOCAL inside each transaction (fine in transaction pooling), and a client-side limit covers single queries.
   const limit = Math.min(Math.max(Number(process.env.TEND_DB_TIMEOUT_MS) || 10_000, 100), 60_000);
+  // A request transaction also gives up waiting for a lock (the event lock above all, which every tenant's write needs) after this long, or half the
+  // statement limit when that is shorter: a stuck holder then costs a fast "do not act" (55P03, answered 503 database_busy in http.ts), not a held connection.
+  const LOCK_TIMEOUT_MS = 3_000;
   const pool = new pg.Pool({ connectionString: url, max: 4, idleTimeoutMillis: 5_000, connectionTimeoutMillis: 10_000, query_timeout: limit + 1_000 });
   pool.on("error", (e) => console.error("[tend] idle database client error", e.message));
   const base = queries(pool, (sql) => pool.query(sql));
@@ -801,7 +804,7 @@ export async function postgres(url: string): Promise<DB> {
     let clean = false;
     try {
       // READ WRITE explicitly: a session default left behind (SET SESSION CHARACTERISTICS … READ ONLY) must not decide it.
-      const start = `BEGIN READ WRITE; SET LOCAL statement_timeout = ${ms}; SET LOCAL idle_in_transaction_session_timeout = ${ms * 2}`;
+      const start = `BEGIN READ WRITE; SET LOCAL statement_timeout = ${ms}; SET LOCAL idle_in_transaction_session_timeout = ${ms * 2}${opts?.timeoutMs === undefined ? `; SET LOCAL lock_timeout = ${Math.min(LOCK_TIMEOUT_MS, Math.floor(ms / 2))}` : ""}`; // migrations (timeoutMs) set their own
       const c = isolation.on ? contextSettings() : undefined;
       if (!c) await client.query(start);
       else if (!contextKey()) await client.query(`${start}; ${setup(c)}${settings(c)}`);

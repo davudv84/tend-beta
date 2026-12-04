@@ -458,7 +458,7 @@ test("RLS-13 session state left by injected SQL dies with its transaction (advis
     await Promise.all(Array.from({ length: 8 }, (_, i) => withRequestContext(async () => { bindWorkspace("wb"); await ingestEvents(rt!, b, [{ type: "task.started", data: { taskId: `t${i}`, title: "x" } }]); })));
     assert.ok(Date.now() - t0 < 3_000, `writes were not stalled (${Date.now() - t0} ms)`);
     const settings = await asTenant("wa", () => rt!.tx((q) => q.get<{ ro: string; lt: string }>("SELECT current_setting('transaction_read_only') AS ro, current_setting('lock_timeout') AS lt")));
-    assert.deepEqual(settings, { ro: "off", lt: "0" }, "session defaults are back to normal for the next request");
+    assert.deepEqual(settings, { ro: "off", lt: "3s" }, "session defaults are back to normal for the next request: the injected 1 ms is gone and the request transaction's own 3 s lock timeout (db.ts LOCK_TIMEOUT_MS) applies");
     // the self-test: a runtime role that may rewrite the log (here a stray grant; pg_write_all_data works the same) is refused
     await owner.exec(`GRANT UPDATE ON events TO ${login}`);
     rt.isolation!.on = false;

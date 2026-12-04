@@ -15,7 +15,7 @@ import path from "node:path";
 import { test } from "node:test";
 import pg from "pg";
 import { claimToken, consumeAuthorization, requestAuthorization } from "./authz.ts";
-import { allowEventRemoval, migrate, MIGRATIONS, postgres, type DB } from "./db.ts";
+import { allowEventRemoval, LOCK, migrate, MIGRATIONS, postgres, type DB } from "./db.ts";
 import { resetDemo, seedDemo } from "./demo.ts";
 import { executeTool, requestExecution } from "./gateway.ts";
 import { integrationStatus } from "./integrations.ts";
@@ -546,7 +546,7 @@ test("time limits work through a transaction-pooling proxy: no startup parameter
     const holder = t.db.tx(async (q) => { await q.lockEvents(); await q.get("SELECT pg_sleep(0.25)"); });
     const asked = await sqlState(() => requestAuthorization(t.db, agent, { tool: "t", action: "a" }, null));
     await holder.catch(() => {});
-    assert.ok(asked === "ok" || asked === "57014", `either it waited for the lock within the limit or was cancelled (${asked})`);
+    assert.ok(asked === "ok" || asked === "57014" || asked === "55P03", `either it waited for the lock within the limit, or was cancelled, or gave up on the lock (${asked})`);
     assert.equal(await count(t.db, "SELECT COUNT(*)::int AS n FROM authorizations WHERE status = 'consumed'"), 0, "nothing was spent either way");
   } finally {
     await opened?.close();
@@ -619,5 +619,71 @@ test("migrate gives up on a lock another session holds after about 10 s (lock_ti
     await holder.query("ROLLBACK").catch(() => {});
     await holder.end().catch(() => {});
     await t.close();
+  }
+});
+
+test("LT-1 (SF-09) a stuck event lock fails an authorization request closed within the lock timeout (503, nothing written), and the next request works once it is released", { skip }, async () => {
+  const { route } = await import("./http.ts");
+  const { _testHooks } = await import("./security-events.ts");
+  const t = await tempDb();
+  const u = new URL(URL_); u.pathname = `/${(await t.db.get<{ d: string }>("SELECT current_database() AS d"))!.d}`;
+  const holder = new pg.Client({ connectionString: u.toString() });
+  const lines: string[] = [];
+  try {
+    const agent = await agentWithPolicy(t.db);
+    await holder.connect();
+    await holder.query("BEGIN");
+    await holder.query("SELECT pg_advisory_xact_lock($1)", [LOCK.EVENTS]); // another session holds the event lock and does not let go
+    _testHooks({ sink: (l) => lines.push(l), deliver: async () => {} });
+    const before = [await count(t.db, "SELECT COUNT(*)::int AS n FROM events"), await count(t.db, "SELECT COUNT(*)::int AS n FROM authorizations")];
+    const handler = route(async () => { await requestAuthorization(t.db, agent, { tool: "t", action: "a", resource: "stuck" }, null); return Response.json({ ok: 1 }); });
+    const started = Date.now();
+    const res = await handler(new Request("http://tend.test/api/v1/authorize"), {});
+    const took = Date.now() - started;
+    assert.equal(res.status, 503);
+    assert.equal(((await res.json()) as { error: string }).error, "database_busy");
+    assert.ok(took >= 2_500 && took < 6_000, `gave up after the 3 s lock timeout, not the 10 s statement limit (${took} ms)`);
+    assert.ok(lines.some((l) => l.includes('"enforcement.error"') && l.includes("lock_timeout")), "counted as an enforcement error (pages on repetition)");
+    assert.deepEqual([await count(t.db, "SELECT COUNT(*)::int AS n FROM events"), await count(t.db, "SELECT COUNT(*)::int AS n FROM authorizations")], before, "nothing was written");
+    await holder.query("ROLLBACK");
+    const ok = await requestAuthorization(t.db, agent, { tool: "t", action: "a", resource: "after" }, null);
+    assert.equal(ok.view.status, "pending", "the next request works once the lock is released");
+  } finally {
+    _testHooks(null);
+    await holder.query("ROLLBACK").catch(() => {});
+    await holder.end().catch(() => {});
+    await t.close();
+  }
+});
+
+test("LT-2 (SF-09) ordinary contention does not trip the lock timeout: writers that each hold the event lock briefly all succeed (worst wait reported)", { skip }, async (tc) => {
+  const t = await tempDb();
+  try {
+    await warm(t.db);
+    let worst = 0;
+    const writer = () => t.db.tx(async (q) => { const s = Date.now(); await q.lockEvents(); worst = Math.max(worst, Date.now() - s); await q.get("SELECT pg_sleep(0.25)"); });
+    const results = await Promise.allSettled(Array.from({ length: 16 }, writer));
+    assert.deepEqual(results.map((r) => r.status), Array(16).fill("fulfilled"));
+    tc.diagnostic(`worst wait for the event lock with 4 connections and 0.25 s holds: ${worst} ms (limit 3000 ms)`);
+    const agent = await agentWithPolicy(t.db);
+    const lat: number[] = [];
+    const asks = await Promise.allSettled(Array.from({ length: 30 }, async (_, i) => { const s = Date.now(); try { return await requestAuthorization(t.db, agent, { tool: "t", action: "a", resource: `r${i}` }, null); } finally { lat.push(Date.now() - s); } }));
+    assert.ok(asks.every((r) => r.status === "fulfilled" || (r.reason as { code?: string }).code === "too_many_pending"), "30 overlapping authorization requests: none gave up on the lock (the per-agent pending quota may refuse some)");
+    tc.diagnostic(`30 overlapping authorization requests: slowest ${Math.max(...lat)} ms`);
+  } finally { await t.close(); }
+});
+
+test("LT-3 (SF-09) the lock timeout is below the statement limit whatever the limit, and migrations keep their own", { skip }, async () => {
+  const before = process.env.TEND_DB_TIMEOUT_MS;
+  process.env.TEND_DB_TIMEOUT_MS = "100";
+  let opened: Awaited<ReturnType<typeof tempDb>> | undefined;
+  try {
+    const t = (opened = await tempDb());
+    const q = (sql: string) => t.db.tx(async (x) => (await x.get<{ v: string }>(sql))!.v);
+    assert.equal(await q("SELECT current_setting('lock_timeout') AS v"), "50ms", "half of a 100 ms statement limit");
+    assert.equal(await t.db.tx(async (x) => (await x.get<{ v: string }>("SELECT current_setting('lock_timeout') AS v"))!.v, { timeoutMs: 5_000 }), "0", "a transaction with its own limit (migrations) gets none from here");
+  } finally {
+    if (before === undefined) delete process.env.TEND_DB_TIMEOUT_MS; else process.env.TEND_DB_TIMEOUT_MS = before;
+    await opened?.close();
   }
 });

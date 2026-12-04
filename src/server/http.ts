@@ -75,8 +75,10 @@ export function route<C>(fn: (req: Request, ctx: C) => Promise<Response> | Respo
           securityEvent("authz.denied", { code: e.code, route: path.replace(/\/[a-z]+_[A-Za-z0-9]+/g, "/:id"), session: actor, client: clientIp(req), workspace: dbContext()?.workspace });
         return json({ error: e.code, message: e.message, ...e.extra }, e.status, e.status === 429 ? { "retry-after": String(e.extra?.retryAfter ?? 10) } : {});
       }
-      if (/^\/api\/v1\/(authoriz|gateway|agent\/)/.test(path)) securityEvent("enforcement.error", { route: path.replace(/\/[a-z]+_[A-Za-z0-9]+/g, "/:id") });
+      if (/^\/api\/v1\/(authoriz|gateway|agent\/)/.test(path)) securityEvent("enforcement.error", { route: path.replace(/\/[a-z]+_[A-Za-z0-9]+/g, "/:id"), reason: (e as { code?: string }).code === "55P03" ? "lock_timeout" : undefined });
       console.error("[tend] unhandled error", describeError(e));
+      // A lock another transaction held too long (db.ts LOCK_TIMEOUT_MS): nothing was written; the caller is told so, and agents do not act.
+      if ((e as { code?: string }).code === "55P03") return json({ error: "database_busy", message: "The server is busy. Nothing was done; do not act. Try again shortly." }, 503);
       return json({ error: "internal_error", message: "Something went wrong on the server." }, 500);
     }
   });
