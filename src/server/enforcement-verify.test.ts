@@ -362,6 +362,11 @@ test("SF-15 whatever the approval text cuts is flagged on the event as argsTrunc
   const many = Object.fromEntries(Array.from({ length: 14 }, (_, i) => [`k${i}`, i]));
   for (const [what, args] of [["more than 12 arguments", many], ["a value over 300 characters", { note: "x".repeat(400) }], ["a value replaced by its hash", { body: { sha256: "a".repeat(64), length: 9000 } }]] as const)
     assert.equal((await eventOf(args)).argsTruncated, true, what);
+  // only the total cap applies: 5 arguments, each value 299 characters (under the 300 per-value cut), 5 lines of about 303 characters (over the 1200 total)
+  const capped = await eventOf(Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`k${i}`, String.fromCharCode(97 + i).repeat(299)])));
+  assert.equal(capped.argsText.length, 1201, "cut at 1200 characters plus the ellipsis");
+  assert.ok(!capped.argsText.includes("characters in all") && !capped.argsText.includes("more arguments"), "neither the value cut nor the entries cut fired");
+  assert.equal(capped.argsTruncated, true, "the total cap flags it");
   const fits = await eventOf({ a: 1, b: "two" });
   assert.equal(fits.argsText, "a: 1\nb: two");
   assert.equal(fits.argsTruncated, undefined);
