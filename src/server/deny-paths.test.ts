@@ -3,7 +3,7 @@
 // must stay failures. Embedded database; nothing here needs PostgreSQL.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -74,7 +74,7 @@ test("a kept checkpoint catches a REWRITTEN head event whose chain was recompute
   await db.close();
 });
 
-test("one history's checkpoint never verifies another history (two tenants' logs are not interchangeable)", async () => {
+test("a checkpoint from another history never verifies (two logs are not interchangeable)", async () => {
   const a = await history("Tenant A agent");
   const b = await history("Tenant B agent");
   const cpA = await keep(a);
@@ -107,7 +107,7 @@ async function member(db: DB, by: Session | undefined, email: string, role: Role
   return { ...(await currentSession(db, as(s.value)))!, cookie: s.value };
 }
 
-/** The route files that call requireAdmin, found in the source: a new admin route is covered the moment it exists. */
+/** Every route file that mentions requireAdmin, found in the source: a new admin route is covered the moment it exists. */
 function adminRoutes() {
   const root = path.join(import.meta.dirname, "..", "app", "api");
   const found: string[] = [];
@@ -115,24 +115,51 @@ function adminRoutes() {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       const p = path.join(dir, e.name);
       if (e.isDirectory()) walk(p);
-      else if (e.name === "route.ts" && /requireAdmin\(/.test(readFileSync(p, "utf8"))) found.push(p);
+      else if (e.name === "route.ts" && /requireAdmin/.test(readFileSync(p, "utf8"))) found.push(p);
     }
   };
   walk(root);
   return found.sort().map((file) => ({ file, url: "http://tend.test/api" + path.dirname(path.relative(root, file)).replace(/\[(\w+)\]/g, "x_$1").replace(/^\.$/, "").replace(/^/, "/") }));
 }
 
-test("every route that calls requireAdmin: the admin session passes; a signed-out visitor, an owner, an admin-role member and a viewer get 401/403", async () => {
+/**
+ * The route modules cannot be imported by node (the "@/" alias), so the source is checked: comments stripped, every export must be a
+ * method handler wrapped in route(), and in each the guard is the first statement (or the second, after `const db = await getDb();`).
+ * Returns the problems found.
+ */
+export function guardProblems(source: string): string[] {
+  const src = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const problems: string[] = [];
+  const handlers = [...src.matchAll(/export\s+const\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s*=\s*route\(/g)];
+  const exports = [...src.matchAll(/\bexport\b/g)];
+  if (exports.length !== handlers.length) problems.push(`${exports.length} exports but ${handlers.length} are \`export const METHOD = route(\``);
+  if (!handlers.length) problems.push("no handler");
+  for (const h of handlers) {
+    const open = src.indexOf("{", src.indexOf("=>", h.index!));
+    let depth = 0, i = open;
+    for (; i < src.length; i++) { if (src[i] === "{") depth++; else if (src[i] === "}" && --depth === 0) break; }
+    const stmts = src.slice(open + 1, i).split(";").map((x) => x.trim()).filter(Boolean);
+    const guard = /^(const\s*\{[^}]*\}\s*=\s*)?await requireAdmin\(req,\s*(db|await getDb\(\))\)$/;
+    const ok = guard.test(stmts[0] ?? "") || (/^const db = await getDb\(\)$/.test(stmts[0] ?? "") && guard.test(stmts[1] ?? ""));
+    if (!ok) problems.push(`${h[1]}: requireAdmin is not the first statement`);
+  }
+  return problems;
+}
+
+test("the admin-route scan itself: a commented-out guard, work before the guard and an unguarded extra handler are all found", () => {
+  const good = "export const GET = route(async (req) => {\n  const db = await getDb();\n  await requireAdmin(req, db);\n  return json({});\n});";
+  assert.deepEqual(guardProblems(good), []);
+  assert.deepEqual(guardProblems("export const POST = route(async (req) => {\n  await requireAdmin(req, await getDb());\n  return json({});\n});"), []);
+  assert.equal(guardProblems(good.replace("await requireAdmin(req, db);", "// await requireAdmin(req, db);")).length, 1, "commented out");
+  assert.equal(guardProblems(good.replace("await requireAdmin(req, db);", "const u = await listUsers(await getDb());\n  await requireAdmin(req, db);")).length, 1, "work before the guard");
+  assert.equal(guardProblems(good + "\nexport const DELETE = route(async (req) => {\n  return json({});\n});").length, 1, "unguarded extra handler");
+  assert.equal(guardProblems(good + "\nexport async function PUT() {}").length, 1, "an export that is not route()");
+});
+
+test("every route that calls requireAdmin guards each handler first; the admin-token session passes, and a signed-out visitor gets operator_required while an owner, an admin-role member and a viewer get 403 admin_required", async () => {
   const routes = adminRoutes();
   assert.ok(routes.length >= 5, `found ${routes.length} admin routes: ${routes.map((r) => r.url).join(", ")}`);
-  for (const r of routes) {
-    // The guard must come before anything else the handler awaits, apart from opening the database.
-    const src = readFileSync(r.file, "utf8");
-    const lines = src.split("\n");
-    const before = lines.slice(0, lines.findIndex((l) => /await requireAdmin\(/.test(l))).filter((l) => /await /.test(l) && !/getDb\(\)|params/.test(l));
-    assert.deepEqual(before, [], `${r.url}: nothing awaited before the guard`);
-    assert.ok(lines.some((l) => /await requireAdmin\(/.test(l)), `${r.url}: the guard is awaited`);
-  }
+  for (const r of routes) assert.deepEqual(guardProblems(readFileSync(r.file, "utf8")), [], r.url);
   const db = await memoryDb();
   const owner = await member(db, undefined, "owner@example.com", "owner");
   const admin = await member(db, owner, "adminrole@example.com", "admin");
@@ -186,7 +213,7 @@ test("MFA setup: in production without TEND_MFA_KEY it is refused (503) and noth
     await db.tx((q) => startEnrollment(q, owner));
     assert.match((await db.get<{ secret: string }>("SELECT secret FROM user_mfa WHERE user_id = ?", owner.userId))!.secret, /^v1\./, "with a key the secret is sealed, never plain");
   } finally {
-    (process.env as Record<string, string | undefined>).NODE_ENV = saved.env;
+    if (saved.env === undefined) delete (process.env as Record<string, string | undefined>).NODE_ENV; else (process.env as Record<string, string>).NODE_ENV = saved.env;
     if (saved.key === undefined) delete process.env.TEND_MFA_KEY; else process.env.TEND_MFA_KEY = saved.key;
     await db.close();
   }
@@ -228,6 +255,11 @@ test("a tool that cannot do its job fails closed: 502 with a short reason, the a
   try {
     mkdirSync(path.join(t.sandbox, "adir"));
     writeFileSync(path.join(t.sandbox, "keep.txt"), "KEEP ME\n");
+    // The file's text really is readable, so its absence from the log below means something.
+    const { view: rv } = await requestExecution(t.db, t.agent, { tool: "read_test_file", params: { path: "keep.txt" } }, null);
+    const rt = (await claimToken(t.db, t.agent, rv.id)).view as unknown as { token: string };
+    const read = await executeTool(t.db, t.agent, { authorizationId: rv.id, token: rt.token, tool: "read_test_file", params: { path: "keep.txt" } });
+    assert.equal((read.result as { text: string }).text, "KEEP ME\n");
     // The caller only ever learns "tool_error" (no oracle for which files exist); the specific cause stays inside the gateway.
     const cases: [string, object, string][] = [
       ["read_test_file", { path: "missing.txt" }, "tool_error"],
@@ -243,26 +275,16 @@ test("a tool that cannot do its job fails closed: 502 with a short reason, the a
       // spent: the same token cannot try again
       await assert.rejects(executeTool(t.db, t.agent, { authorizationId: r.view.id, token: r.token, tool, params }), (e: HttpError) => e.status === 403 || e.status === 409);
     }
+    assert.deepEqual(readdirSync(t.sandbox).sort(), ["adir", "keep.txt"], "failed calls leave the sandbox as they found it");
     // the sandbox directory vanishes after approval; the notes folder too
     rmSync(t.sandbox, { recursive: true, force: true });
     rmSync(t.notes, { recursive: true, force: true });
     assert.equal((await t.go("read_test_file", { path: "keep.txt" })).error.extra?.reason, "tool_error");
     assert.equal((await t.go("list_notes", {})).error.extra?.reason, "tool_error");
     const events = (await t.db.all<{ data: string }>("SELECT data FROM events WHERE type = 'tool.called'")).map((r) => r.data).join("\n");
+    assert.ok(events.includes('"outcome":"success"'), "the successful read is in the same log");
     assert.equal((events.match(/"outcome":"failure"/g) ?? []).length, 6, "one recorded failure per attempt");
     assert.ok(!events.includes(t.sandbox) && !events.includes(t.notes) && !/tend_az_/.test(events) && !events.includes("KEEP ME"), "no path, token or file text in the log");
-  } finally {
-    await t.cleanup();
-  }
-});
-
-test("the tool-failure test leaves the sandbox as it found it", async () => {
-  const t = await toolSetup();
-  try {
-    writeFileSync(path.join(t.sandbox, "keep.txt"), "KEEP ME\n");
-    await t.go("read_test_file", { path: "missing.txt" });
-    assert.deepEqual(readdirSync(t.sandbox), ["keep.txt"]);
-    assert.equal(existsSync(path.join(t.sandbox, "missing.txt")), false);
   } finally {
     await t.cleanup();
   }
