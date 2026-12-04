@@ -137,6 +137,12 @@ test("every operator route requires exactly its workspace role, and every call t
   assert.deepEqual(Object.keys(NEED).sort(), Object.keys(EXPECTED).filter((k) => EXPECTED[k] === "operator").sort());
 });
 
+test("SF-16: the review route checks the role needed to grant a permission before it decides", () => {
+  const h = handlers().find((x) => x.key === "v1/reviews/[id]:POST")!;
+  assert.ok(h.body.indexOf("authorizeDecision(db, id, body?.status, role)") > 0, "authorizeDecision must be called with the session role");
+  assert.ok(h.body.indexOf("authorizeDecision(") < h.body.indexOf("await decide("), "and before decide");
+});
+
 test("operator routes never take an agent key as authority, and agent routes never take an operator session", () => {
   for (const h of handlers()) {
     const cls = EXPECTED[h.key];

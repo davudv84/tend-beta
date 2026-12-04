@@ -151,3 +151,30 @@ test("RBAC-6 another workspace's member ids are 'not found', and member changes 
   // disabling one member of a shared workspace leaves the others' agent keys alone (only the last active member takes them along)
   assert.equal((await sees(db, two))!.role, "owner");
 });
+
+test("RBAC-7 (SF-16) approving a review that grants a permission needs manage; other decisions stay operate", async () => {
+  const { authorizeDecision, registerAgent } = await import("./repo.ts");
+  const db = await memoryDb();
+  const owner = await founder(db, "owner7@example.com");
+  const { agent } = await registerAgent(db, { name: "A7", model: "m", provider: "Custom" }, undefined, owner.workspace);
+  await db.run("INSERT INTO reviews (id, agent_id, status, permission) VALUES ('rv_grant', ?, 'pending', 'docs.restricted.read'), ('rv_plain', ?, 'pending', NULL)", agent.id, agent.id);
+  const run = (id: string, status: string, role: Role) => code(withRequestContext(() => authorizeDecision(db, id, status, role)));
+  assert.equal(await run("rv_grant", "approved", "operator"), "forbidden_role");
+  assert.equal(await run("rv_grant", "approved", "viewer"), "forbidden_role");
+  assert.equal(await run("rv_grant", "approved", "admin"), "ok");
+  assert.equal(await run("rv_grant", "approved", "owner"), "ok");
+  assert.equal(await run("rv_grant", "rejected", "operator"), "ok", "refusing a grant changes nothing, so operate suffices");
+  assert.equal(await run("rv_plain", "approved", "operator"), "ok", "a review without a permission is unchanged");
+});
+
+test("RBAC-8 (SF-17) operator mutations are limited per session; reads are not counted", async () => {
+  const { OPERATOR_MUTATIONS_PER_MINUTE } = await import("./http.ts");
+  const db = await memoryDb();
+  const a = await founder(db, "owner8@example.com");
+  const b = await invited(db, a, "op8@example.com", "operator");
+  const mutate = (s: { cookie: string }) => new Request("http://tend.test/api/v1/x", { method: "POST", headers: { host: "tend.test", cookie: `${sessionCookieName()}=${s.cookie}` } });
+  for (let i = 0; i < OPERATOR_MUTATIONS_PER_MINUTE; i++) assert.equal(await code(withRequestContext(() => requireOperator(mutate(a), db, "operate"))), "ok");
+  assert.equal(await code(withRequestContext(() => requireOperator(mutate(a), db, "operate"))), "rate_limited");
+  assert.equal(await code(withRequestContext(() => requireOperator(get(a.cookie), db, "view"))), "ok", "reads are not counted");
+  assert.equal(await code(withRequestContext(() => requireOperator(mutate(b), db, "operate"))), "ok", "another session has its own budget");
+});

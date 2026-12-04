@@ -10,6 +10,7 @@ import { sweepExpired, TTL } from "./authz.ts";
 import { hashKey, newKey } from "./auth.ts";
 import type { DB, Q } from "./db.ts";
 import { HttpError, spend } from "./http.ts";
+import { authorize, type Role } from "./rbac.ts";
 import { notifyFor } from "./notifications.ts";
 import { parsePolicy, policyProblem } from "./policy.ts";
 import { config } from "./config.ts";
@@ -610,6 +611,11 @@ export async function assignCentralPolicy(db: DB, id: string, body: unknown, by?
     }
     return centralView(q, c);
   });
+}
+
+/** Approving a review that grants the agent a permission changes what the agent may do, like editing its rules, so it needs `manage` (SF-16); any other decision stays `operate`. */
+export async function authorizeDecision(q: Q, reviewId: string, status: unknown, role: Role) {
+  if (status === "approved" && (await q.get("SELECT 1 FROM reviews WHERE id = ? AND permission IS NOT NULL", reviewId))) authorize(role, "manage");
 }
 
 export async function decide(db: DB, reviewId: string, status: "approved" | "rejected" | "acknowledged", note?: string, by?: string, now = Date.now()) {
