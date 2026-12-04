@@ -14,6 +14,7 @@ export const viewport: Viewport = { themeColor: "#181818", colorScheme: "dark", 
 /** The public homepage: what TEND is, shown with TEND's own screens. An operator who is already signed in goes straight to their Overview. */
 export default async function FrontPage() {
   const h = await headers();
-  if (await isOperator(await getDb(), new Request("http://localhost/", { headers: h }))) redirect("/home");
+  // Preview only: a site-only build has no database, so nobody can be signed in.
+  if (process.env.TEND_SITE_ONLY !== "1" && await isOperator(await getDb(), new Request("http://localhost/", { headers: h }))) redirect("/home");
   return <Homepage accounts={config.accounts} demo={config.accounts && !!config.demoAccount} images={homeImages()} fontClass={newsreader.variable} />;
 }
