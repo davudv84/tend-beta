@@ -984,7 +984,7 @@ export const de: Dict = {
         ] as [string, string][],
         notTitle: "Was TEND nicht aufhält",
         not: [
-          ["Agenten, die die Kontrollstelle umgehen", "Im Kontrollstellen-Modus ist TEND kooperativ; ein Agent mit echten Zugangsdaten kann ohne TEND handeln."],
+          ["Agenten, die die Kontrollstelle umgehen", "SDK, Hooks, MCP-Proxy und Python-Gate sind kooperativ: TEND entscheidet, die Integration muss sich daran halten. Ein Agent mit echten Zugangsdaten kann ohne TEND handeln. Nur die 8 eingebauten Gateway-Werkzeuge führt TEND selbst aus."],
           ["Wer TEND kontrolliert", "Wer in die Datenbank schreiben kann, kann die Geschichte umschreiben; bewahren Sie den Kopf-Hash woanders auf."],
           ["Prozesse auf demselben Rechner", "TEND ist auf Ihrem Computer keine Isolationsgrenze."],
           ["Eine getäuschte oder müde Person", "Eine Freigabe ist nur so gut wie der Text, den jemand gelesen hat."],

@@ -997,7 +997,7 @@ export const en = {
         ] as [string, string][],
         notTitle: "What it doesn’t stop",
         not: [
-          ["Agents that skip the checkpoint", "In checkpoint mode TEND is cooperative; an agent holding real credentials can act without it."],
+          ["Agents that skip the checkpoint", "The SDK, hooks, MCP proxy and Python gate are cooperative: TEND decides and the integration has to honour it. An agent holding real credentials can act without TEND. Only the gateway’s 8 built-in tools are run by TEND itself."],
           ["Whoever controls TEND", "Someone who can write to its database can rewrite history; keep the head hash elsewhere."],
           ["Processes on the same machine", "TEND is not an isolation boundary on your computer."],
           ["A fooled or tired approver", "An approval is only as good as the text a person read."],
