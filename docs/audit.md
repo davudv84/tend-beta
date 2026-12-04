@@ -83,6 +83,29 @@ included), so a rewrite is *detected* even though the trigger cannot *prevent* i
 altered oldest entry as well as an interior rewrite. Without a kept checkpoint, a database owner who rewrites and recomputes
 the whole chain leaves no trace Tend can see. Other tables (`authorizations`, `reviews`) have no such chain.
 
+## Customer export (`GET /api/v1/audit`)
+
+Admins and owners of a workspace can read their own events without the platform admin token:
+`GET /api/v1/audit?after=<seq>&limit=<1-500>` (oldest first; `next` is the cursor for the next page, `null` at the end; 30 requests a minute per session).
+Each row has `seq`, `id`, `agentId`, `type`, `at`, `actor`, `data` (exactly as stored), `hash`, `prevHash` and `chain` (1 or 2, which hash formula
+applies). `head` is the workspace's newest event, `{ seq, hash }`.
+
+What a customer can verify:
+
+- **Each row.** `sha256` over `prevHash`, the row's fields and, for chain 2, its `seq` (the exact formula is `chainHash` in `src/server/audit-chain.ts`,
+  `recomputeHash`) must equal `hash`. A row edited after it was written fails.
+- **A kept checkpoint.** Store `head` outside TEND. Later fetch that seq again (`after=<seq-1>&limit=1`) and compare `hash`. A rewritten or removed
+  row no longer matches.
+
+What a customer cannot verify:
+
+- **Continuity.** The chain runs through every workspace's events, so the `prevHash` of one of your rows is usually another workspace's row hash.
+  You can see it but cannot check it, and a missing row of yours cannot be told from a row that belongs to someone else. Only the platform admin's
+  verification (`/api/admin/audit`, `audit-verify`) walks the whole chain.
+- **A rewrite by the database owner who recomputes the chain**, unless you hold an earlier checkpoint (see above).
+
+`prevHash` is read across workspaces as a bare hash (the one reviewed cross-workspace read of this feature); no other content of another workspace is returned.
+
 ## When the outcome cannot be written
 
 Authorizing and acting are separate steps. `authorization.consumed` is written in the same transaction as the consume. The

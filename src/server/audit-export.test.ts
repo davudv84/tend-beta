@@ -1,0 +1,61 @@
+// The customer's own audit export (GET /api/v1/audit, exportWorkspaceAudit): a workspace gets its own events with the values to recompute each
+// row's hash and a head checkpoint, never another workspace's rows. The chain spans workspaces, so continuity is deliberately not claimed.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { exportWorkspaceAudit, recomputeHash, type ExportRow } from "./audit-chain.ts";
+import { memoryDb, type DB } from "./db.ts";
+import { requestAuthorization } from "./authz.ts";
+import { registerAgent, setPolicy } from "./repo.ts";
+import { authAgent } from "./agent-auth.ts";
+
+const RULES = [{ tool: "send_email", action: "send", effect: "approve" }];
+const recomputes = (r: ExportRow) => r.hash === recomputeHash(r.prevHash, { seq: r.seq, id: r.id, agent_id: r.agentId, type: r.type, at: r.at, actor: r.actor, data: r.data }, r.chain);
+
+async function two(db: DB) {
+  for (const w of ["ws_a", "ws_b"]) await db.run("INSERT INTO workspaces (id, name, created_at) VALUES (?, ?, 0)", w, w);
+  const ra = await registerAgent(db, { name: "A", model: "m", provider: "Custom" }, "u", "ws_a");
+  const rb = await registerAgent(db, { name: "B", model: "m", provider: "Custom" }, "u", "ws_b");
+  for (const r of [ra, rb]) await setPolicy(db, r.agent.id, RULES, "enforce");
+  const asKey = async (key: string) => (await authAgent(db, new Request("http://tend.test/api/v1/authorizations", { headers: { authorization: `Bearer ${key}` } })))!;
+  // interleaved, so rows of one workspace sit between rows of the other in the global chain
+  for (let i = 0; i < 3; i++)
+    for (const key of [ra.apiKey, rb.apiKey]) await requestAuthorization(db, await asKey(key), { tool: "send_email", action: "send", resource: `r${i}` }, null);
+  return { a: ra.agent.id, b: rb.agent.id };
+}
+
+test("AUD-X1 a workspace exports only its own events; every row recomputes; prevHash links across the other workspace's rows", async () => {
+  const db = await memoryDb();
+  const w = await two(db);
+  const ea = await exportWorkspaceAudit(db, "ws_a", 0, 500), eb = await exportWorkspaceAudit(db, "ws_b", 0, 500);
+  assert.ok(ea.rows.length > 3 && eb.rows.length > 3);
+  assert.ok(ea.rows.every((r) => r.agentId === w.a), "only A's agent");
+  assert.ok(eb.rows.every((r) => r.agentId === w.b), "only B's agent");
+  assert.ok(!ea.rows.some((r) => eb.rows.some((x) => x.seq === r.seq)));
+  for (const r of [...ea.rows, ...eb.rows]) assert.ok(recomputes(r), `row #${r.seq} recomputes`);
+  const gap = ea.rows.find((r, i) => i > 0 && r.seq !== ea.rows[i - 1].seq + 1)!;
+  assert.ok(gap, "the workspaces' events interleave");
+  assert.equal(gap.prevHash, eb.rows.find((x) => x.seq === gap.seq - 1)!.hash, "the predecessor of an A row is a B row's hash, which A can only take as given");
+  assert.deepEqual(ea.head, { seq: ea.rows.at(-1)!.seq, hash: ea.rows.at(-1)!.hash });
+  const edited = { ...ea.rows[1], data: ea.rows[1].data.replace(/.$/, " }") };
+  assert.equal(recomputes(edited), false, "an edited row no longer matches its hash");
+  assert.deepEqual(await exportWorkspaceAudit(db, "ws_nobody", 0, 10), { rows: [], next: null, head: null });
+  await db.close();
+});
+
+test("AUD-X2 paging: the cursor walks all rows once, and a stored head can be fetched again", async () => {
+  const db = await memoryDb();
+  await two(db);
+  const all = (await exportWorkspaceAudit(db, "ws_a", 0, 500)).rows;
+  const seen: number[] = [];
+  for (let after = 0, n: number | null = 0; n !== null; after = n!) {
+    const p = await exportWorkspaceAudit(db, "ws_a", after, 2);
+    seen.push(...p.rows.map((r) => r.seq));
+    n = p.next;
+    if (n === null) break;
+  }
+  assert.deepEqual(seen, all.map((r) => r.seq));
+  const head = (await exportWorkspaceAudit(db, "ws_a", 0, 1)).head!;
+  const again = (await exportWorkspaceAudit(db, "ws_a", head.seq - 1, 1)).rows[0];
+  assert.deepEqual([again.seq, again.hash], [head.seq, head.hash]);
+  await db.close();
+});
