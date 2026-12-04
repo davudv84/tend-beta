@@ -20,7 +20,8 @@ test("what TEND compares is what runs: a URL or command that the parser reads di
     const raw = input.url ?? input.command;
     if (input.url) assert.equal(new URL(raw).host, "evil.example", "precondition: the URL parser drops the character");
     const r = toRequest(tool, input);
-    assert.ok(!JSON.stringify(r.args).includes("evil.example"), `precondition: TEND would not see evil.example in ${JSON.stringify(r.args)}`);
+    // A tab becomes a space, so TEND does see evil.example there, but a startsWith "https://docs.example.com" rule still matches the wrong host.
+    if (!raw.includes("\t")) assert.ok(!JSON.stringify(r.args).includes("evil.example"), `precondition: TEND would not see evil.example in ${JSON.stringify(r.args)}`);
     assert.ok(r.hidden, `${tool} sent to TEND as ${JSON.stringify(r.args)} while the real host is evil.example`);
   }
 });

@@ -80,6 +80,8 @@ export function redact(text) {
 const INVISIBLE = new RegExp(`[${[[0x00, 0x1f], [0x7f, 0x9f], [0xad, 0xad], [0x34f, 0x34f], [0x61c, 0x61c], [0x115f, 0x1160], [0x180e, 0x180e], [0x200b, 0x200f],
   [0x2028, 0x202e], [0x2060, 0x206f], [0x2800, 0x2800], [0x3164, 0x3164], [0xfeff, 0xfeff], [0xffa0, 0xffa0], [0xfff9, 0xfffb], [0xe0000, 0xe007f], [0xe0100, 0xe01ef]]
   .map(([a, b]) => `${String.fromCodePoint(a)}-${String.fromCodePoint(b)}`).join("")}]+`, "gu");
+// The same characters except tab and line feed, not global (test() on a g regex keeps state between calls).
+const UNSHOWN = new RegExp(`(?![\\t\\n])${INVISIBLE.source}`, "u");
 // A line break is shown as ⏎: "echo done" and a second command on the next line must not read as one harmless echo.
 const flat = (s) => redact(s).replace(/\r?\n|\r/g, " ⏎ ").replace(INVISIBLE, " ").replace(/\s+/g, " ").trim();
 // Cut to fit, and say so: a person must never take the start of a command for all of it.
@@ -98,19 +100,29 @@ export function toRequest(tool, input = {}, cwd = "") {
   const kind = kindOf(tool);
   const i = input && typeof input === "object" ? input : {};
   const rel = (p) => (cwd && typeof p === "string" && p.startsWith(cwd + path.sep) ? p.slice(cwd.length + 1) : p);
-  let args = {}, what = "", tooLong = 0, hidden = false;
-  // A command, path or URL with something secret-shaped in it is shown as ***, and what is hidden can be the real target (NAME=evil.example;
-  // ... $NAME, /proj/token=x/../../.bashrc, https://ok.example:pwd=x@evil.example/). It is refused (fail closed); showing it could expose a secret.
-  const whole = (s, max) => { const raw = String(s ?? ""), v = flat(raw); if (redact(raw) !== raw) hidden = true; if (v.length > max) tooLong = v.length; return v; };
-  if (kind === "shell") { const command = whole(i.command ?? i.cmd ?? "", LIMITS.command); args = { command }; what = command; }
+  let args = {}, what = "", tooLong = 0, hidden = false, outside = false;
+  // What TEND is shown must be what runs. A secret-shaped part is shown as ***, and what is hidden can be the real target (NAME=evil.example;
+  // ... $NAME, https://ok.example:pwd=x@evil.example/); an invisible or control character is shown as a space, and a URL parser drops it
+  // (https://ev<soft hyphen>il.example is evil.example). Either is refused (fail closed): a path, URL or tool name that flat() changes at all,
+  // a command that redaction changes or that holds such a character (tab and line break are shown, as themselves and as ⏎).
+  const whole = (s, max, shell = false) => {
+    const raw = String(s ?? ""), v = flat(raw);
+    if (shell ? redact(raw) !== raw || UNSHOWN.test(raw) : v !== raw) hidden = true;
+    if (v.length > max) tooLong = v.length;
+    return v;
+  };
+  const name = whole(tool, 120);
+  if (kind === "shell") { const command = whole(i.command ?? i.cmd ?? "", LIMITS.command, true); args = { command }; what = command; }
   else if (kind === "file.write" || kind === "file.read") {
     const p = i.file_path ?? i.path ?? i.notebook_path ?? i.target_file ?? i.pattern ?? "";
     args = { path: whole(p, LIMITS.path) }; what = flat(rel(p));
+    // Glob sends its folder (path) and TEND never sees the pattern, so a pattern that leaves that folder is refused.
+    if (tool === "Glob" && typeof i.pattern === "string" && /^([\\/~]|[A-Za-z]:)|(^|[\\/])\.\.([\\/]|$)/.test(i.pattern)) outside = true;
   } else if (kind === "web") { const url = whole(i.url ?? i.query ?? "", LIMITS.url); args = { url }; what = url; }
-  else if (kind === "mcp") { args = { tool: oneLine(tool, 120) }; what = flat(tool); }
+  else if (kind === "mcp") { args = { tool: name }; what = name; }
   const label = { shell: "Run", "file.write": "Change", "file.read": "Read", web: "Open", mcp: "Use", agent: "Use", other: "Use" }[kind];
   const request = { tool: kind, action: safeId(tool), detail: oneLine(what ? `${label}: ${what}` : `${label} ${tool}`, 200) || label, args };
-  return { ...request, ...(tooLong && { tooLong }), ...(hidden && { hidden }) };
+  return { ...request, ...(tooLong && { tooLong }), ...(hidden && { hidden }), ...(outside && { outside }) };
 }
 
 // ---- talking to TEND -----------------------------------------------------------------------------------------------------
@@ -266,9 +278,14 @@ export async function runHook(host, input, { out = (s) => process.stdout.write(s
   if (pre) {
     if (!input || typeof input.tool_name !== "string" || !input.tool_name) return deny("TEND could not read this tool call, so it was blocked. Nothing ran.");
     sweepState(host);
-    const { tooLong, hidden, ...request } = toRequest(String(input.tool_name ?? "unknown"), input.tool_input, input.cwd ?? input.workspace_roots?.[0] ?? "");
+    const { tooLong, hidden, outside, ...request } = toRequest(String(input.tool_name ?? "unknown"), input.tool_input, input.cwd ?? input.workspace_roots?.[0] ?? "");
     if (tooLong) return deny(`TEND blocked this: it is ${tooLong} characters long, more than TEND checks in full. Nothing ran. Split it into shorter steps.`);
-    if (hidden) return deny(`TEND blocked this: it contains something that looks like a secret (shown as ${request.detail.slice(0, 120)}), so TEND's rules and the person approving would see *** instead of what runs. Nothing ran. Keep the secret outside the command, path or URL: in the environment before starting the assistant, or in a file the command reads.`);
+    if (outside) return deny("TEND blocked this: the file pattern leaves the folder being searched (it starts at /, ~ or a drive, or has a .. step), and TEND checks only that folder. Nothing ran. Search from the folder you mean instead.");
+    if (hidden) {
+      // Show where the problem is: the text around the first ***, wherever it is in the command.
+      const text = Object.values(request.args).find((v) => String(v).includes("***")) ?? request.detail, at = Math.max(0, String(text).indexOf("***") - 60);
+      return deny(`TEND blocked this: it contains something that looks like a secret, or an invisible or control character (shown as ${at ? "…" : ""}${String(text).slice(at, at + 120)}), so TEND's rules and the person approving would not see what runs. Nothing ran. Keep the secret outside the command, path or URL: in the environment before starting the assistant, or in a file the command reads.`);
+    }
     const r = await decide(cfg, request, { idempotencyKey: input.tool_use_id, waitMs, pollMs });
     if (!r.allow) return deny(r.reason);
     remember(host, input.tool_use_id, r.id);
