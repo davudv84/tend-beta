@@ -151,3 +151,50 @@ test("RBAC-6 another workspace's member ids are 'not found', and member changes 
   // disabling one member of a shared workspace leaves the others' agent keys alone (only the last active member takes them along)
   assert.equal((await sees(db, two))!.role, "owner");
 });
+
+test("RBAC-7 (SF-16) approving a review that grants a permission needs manage; other decisions stay operate", async () => {
+  const { authorizeDecision, registerAgent } = await import("./repo.ts");
+  const db = await memoryDb();
+  const owner = await founder(db, "owner7@example.com");
+  const { agent } = await registerAgent(db, { name: "A7", model: "m", provider: "Custom" }, undefined, owner.workspace);
+  await db.run("INSERT INTO reviews (id, agent_id, status, permission) VALUES ('rv_grant', ?, 'pending', 'docs.restricted.read'), ('rv_plain', ?, 'pending', NULL)", agent.id, agent.id);
+  const run = (id: string, status: string, role: Role) => code(withRequestContext(() => authorizeDecision(db, id, status, role)));
+  assert.equal(await run("rv_grant", "approved", "operator"), "forbidden_role");
+  assert.equal(await run("rv_grant", "approved", "viewer"), "forbidden_role");
+  assert.equal(await run("rv_grant", "approved", "admin"), "ok");
+  assert.equal(await run("rv_grant", "approved", "owner"), "ok");
+  assert.equal(await run("rv_grant", "rejected", "operator"), "ok", "refusing a grant changes nothing, so operate suffices");
+  assert.equal(await run("rv_plain", "approved", "operator"), "ok", "a review without a permission is unchanged");
+});
+
+test("RBAC-9 (SF-11) the viewer sent to the client carries the member's role and what it may do; visitors get neither", async () => {
+  const { viewerOf } = await import("./session.ts");
+  const db = await memoryDb();
+  const owner = await founder(db, "owner9@example.com");
+  const v = await invited(db, owner, "viewer9@example.com", "viewer");
+  const o = await invited(db, owner, "op9@example.com", "operator");
+  const view = (s: { cookie: string }) => withRequestContext(() => viewerOf(db, get(s.cookie)));
+  assert.deepEqual([(await view(v)).memberRole, (await view(v)).allowed], ["viewer", ["view", "self"]]);
+  assert.deepEqual((await view(o)).allowed, ["view", "self", "operate"]);
+  assert.deepEqual([(await view(owner)).memberRole, (await view(owner)).allowed], ["owner", ["view", "self", "operate", "manage", "members"]]);
+  const anon = await withRequestContext(() => viewerOf(db, new Request("http://tend.test/api/v1/state", { headers: { host: "tend.test" } })));
+  assert.equal(anon.memberRole, undefined);
+  assert.equal(anon.allowed, undefined);
+});
+
+test("RBAC-8 (SF-17) operator mutations are limited per account (all its sessions share one budget); reads are not counted", async () => {
+  const { OPERATOR_MUTATIONS_PER_MINUTE } = await import("./http.ts");
+  const db = await memoryDb();
+  const a = await founder(db, "owner8@example.com");
+  const a2 = await signIn(db, "owner8@example.com"); // a second session of the same user
+  const b = await invited(db, a, "op8@example.com", "operator");
+  assert.notEqual(a.id, a2.id);
+  const mutate = (s: { cookie: string }) => new Request("http://tend.test/api/v1/x", { method: "POST", headers: { host: "tend.test", cookie: `${sessionCookieName()}=${s.cookie}` } });
+  const call = (s: { cookie: string }) => code(withRequestContext(() => requireOperator(mutate(s), db, "operate")));
+  for (let i = 0; i < OPERATOR_MUTATIONS_PER_MINUTE; i++) assert.equal(await call(i % 2 ? a : a2), "ok");
+  assert.equal(await call(a), "rate_limited");
+  assert.equal(await call(a2), "rate_limited", "a new session does not bring a new budget");
+  assert.equal(await code(withRequestContext(() => requireOperator(get(a.cookie), db, "view"))), "ok", "reads are not counted");
+  assert.equal(await call(b), "ok", "another user has their own budget");
+});
+

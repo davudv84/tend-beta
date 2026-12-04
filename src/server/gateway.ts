@@ -17,7 +17,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, open, readdir, readFile, realpath, unlink, writeFile } from "node:fs/promises";
+import { lstat, open, readdir, realpath, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Agent } from "../lib/types";
 import { consumeAuthorization, requestAuthorization } from "./authz.ts";
@@ -177,6 +177,28 @@ async function notePath(dir: string, name: string) {
   return file;
 }
 
+/** SF-18: opens without following a symlink, so one swapped in after notePath's lstat is refused by the open itself, and checks the opened handle (not the path) is a regular file. */
+export async function readNoteFile(file: string) {
+  try {
+    // O_NONBLOCK: a FIFO swapped in after the lstat would otherwise block this open for ever, before isFile() can refuse it. (shortcut: on Windows
+    // O_NOFOLLOW and O_NONBLOCK are undefined, so the open loses both guards; the notes folder is Unix-only here, revisit before supporting Windows.)
+    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      if (!(await handle.stat()).isFile()) throw new Error("not a regular file");
+      // A file that grew after the size check must not be read whole: at most READ_MAX * 4 + 1 bytes (4 bytes per character at most), one more than allowed.
+      const buf = Buffer.alloc(READ_MAX * 4 + 1);
+      let n = 0;
+      for (let r = 1; r > 0 && n < buf.length; n += r) r = (await handle.read(buf, n, buf.length - n, n)).bytesRead;
+      if (n > READ_MAX * 4) throw new ToolError(false, "too_large");
+      return buf.subarray(0, n).toString("utf8");
+    } finally {
+      await handle.close();
+    }
+  } catch (e) {
+    throw e instanceof ToolError ? e : new ToolError(false, "read_failed");
+  }
+}
+
 const listNotes: Tool<Record<string, never>> = {
   action: "list",
   risk: "read",
@@ -217,13 +239,7 @@ const readNote: Tool<NoteName> = {
   describe: (p) => ({ resource: `${p.name}.txt`, detail: `read ${p.name}.txt` }),
   credential: notesDir,
   async run(p, { credential: dir }) {
-    const file = await notePath(dir, p.name);
-    let text: string;
-    try {
-      text = await readFile(file, "utf8");
-    } catch {
-      throw new ToolError(false, "read_failed");
-    }
+    const text = await readNoteFile(await notePath(dir, p.name));
     if (text.length > READ_MAX) throw new ToolError(false, "too_large");
     return { file: `${p.name}.txt`, text, bytes: text.length };
   },

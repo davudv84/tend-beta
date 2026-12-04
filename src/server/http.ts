@@ -114,6 +114,7 @@ export async function readJson(req: Request, max = 64_000): Promise<unknown> {
 // A fixed window counted in the database, so every server instance enforces the same limit. The counter is one atomic upsert:
 // of any number of parallel callers, exactly `max` units are admitted, never more.
 
+export const OPERATOR_MUTATIONS_PER_MINUTE = 120;
 export async function limit(q: Q, key: string, perMinute: number) {
   if (!(await spend(q, key, perMinute)).ok) throw new HttpError(429, "rate_limited", "Too many requests. Slow down and retry shortly.");
 }
@@ -183,6 +184,9 @@ export async function requireOperator(req: Request, db: Q, need: Need): Promise<
   // Every operator route goes through here, so this one check makes a read-only account read-only everywhere: it may look, never change.
   if (s.readOnly && req.method !== "GET" && req.method !== "HEAD") throw new HttpError(403, "read_only_account", "This is a read-only demo account with sample data. Nothing here can be changed.");
   authorize(s.role, need); // the workspace role, from the server-side account (src/server/rbac.ts)
+  // Every mutation takes the global event lock (SF-17). Two a second is far above a person clicking, so only a script reaches it. Per account, not per
+  // session: sessions are free to open, so a per-session budget could be multiplied at will (the admin token has no account: it shares one budget).
+  if (req.method !== "GET" && req.method !== "HEAD") await limit(db, `operator:${s.userId ?? "admin"}`, OPERATOR_MUTATIONS_PER_MINUTE);
   bindWorkspace(s.workspace); // from the server-side session, never from the request
   return s;
 }

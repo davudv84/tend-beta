@@ -190,6 +190,28 @@ test("RLS-7 the audit hash chain stays one global chain when tenants write inter
   } finally { await w.close(); }
 });
 
+test("RLS-7b the customer audit export under row-level security: only the caller's rows, and prevHash across the other tenant's rows still recomputes (the one asSystem read)", { skip }, async () => {
+  const { exportWorkspaceAudit, recomputeHash } = await import("./audit-chain.ts");
+  const w = await world();
+  try {
+    for (let i = 0; i < 4; i++) {
+      for (const [ws, key] of [["wa", w.A.apiKey], ["wb", w.B.apiKey]] as const)
+        await asTenant(ws, async () => { const a = (await agentByKey(w.db, key))!; await ingestEvents(w.db, a, [{ type: "task.started", data: { taskId: `x${i}`, title: `${ws}-${i}` } }]); });
+    }
+    const exp = (ws: string, asked = ws) => asTenant(ws, () => exportWorkspaceAudit(w.db, asked, 0, 500));
+    const [ea, eb] = [await exp("wa"), await exp("wb")];
+    assert.ok(ea.rows.length > 4 && eb.rows.length > 4);
+    assert.ok(ea.rows.every((r) => r.agentId === w.A.agent.id) && eb.rows.every((r) => r.agentId === w.B.agent.id));
+    const bSeqs = new Set(eb.rows.map((r) => r.seq));
+    const across = ea.rows.filter((r) => bSeqs.has(r.seq - 1));
+    assert.ok(across.length > 0, "some A rows follow a B row, whose hash RLS hides from A");
+    for (const r of [...ea.rows, ...eb.rows])
+      assert.equal(r.hash, recomputeHash(r.prevHash, { seq: r.seq, id: r.id, agent_id: r.agentId, type: r.type, at: r.at, actor: r.actor, data: r.data }, r.chain), `row #${r.seq} recomputes (prevHash ${r.prevHash === null ? "missing" : "present"})`);
+    for (const r of across) assert.equal(r.prevHash, eb.rows.find((x) => x.seq === r.seq - 1)!.hash);
+    assert.deepEqual((await exp("wa", "wb")).rows, [], "a request bound to wa cannot export wb, whatever workspace it names");
+  } finally { await w.close(); }
+});
+
 test("RLS-8 start-up refuses a loose policy, a runtime role that is a member of the owner, and works for a non-superuser owner with CREATEROLE (the Neon-style setup)", { skip }, async () => {
   const admin = new pg.Client({ connectionString: URL_ });
   const name = `tend_rls8_${randomBytes(5).toString("hex")}`, owner = `tend_own_${randomBytes(4).toString("hex")}`, rt = `tend_rt8_${randomBytes(4).toString("hex")}`;
