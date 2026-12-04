@@ -133,7 +133,7 @@ export function guardProblems(source: string): string[] {
   // Written inline: a named function handed to route(), or work in a parameter default (no "=" before the arrow), is not accepted.
   const handlers = [...src.matchAll(/export\s+const\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s*=\s*route\(\s*async\s*\(req[^=]*?\)\s*=>\s*\{/g)];
   // Counted in the stripped source and in the raw one: a "/*" inside a string must not let the stripper hide a handler.
-  const exports = [...src.matchAll(/\bexport\b/g)], rawExports = [...source.matchAll(/^export\b/gm)];
+  const exports = [...src.matchAll(/\bexport\b/g)], rawExports = [...source.matchAll(/\bexport\b/g)];
   if (exports.length !== handlers.length || rawExports.length !== handlers.length) problems.push(`${rawExports.length} exports but ${handlers.length} are \`export const METHOD = route(async (req...) => {\``);
   if (!handlers.length) problems.push("no handler");
   for (const h of handlers) {
@@ -159,6 +159,7 @@ test("the admin-route scan itself: a commented-out guard, work before the guard 
   const guarded = "export const POST = route(async (req) => {\n  await requireAdmin(req, await getDb());\n  return json({});\n});";
   assert.deepEqual(guardProblems("const wipe = async () => { await resetDemo(); };\nexport const DELETE = route(wipe);\n" + guarded).length > 0, true, "A: a named handler placed before a guarded one");
   assert.equal(guardProblems('const seed = "seed/*";\nexport const DELETE = route(async (req) => {\n  return json({});\n});\nconst end = "*/";\n' + guarded.replace("export const POST", "export const POST")).length > 0, true, "B: /* inside a string hides a handler from the comment stripper");
+  assert.equal(guardProblems(guarded + '\nconst ALL = "seed/*"; export const DELETE = route(async (req) => { await resetDemo(); return json({}); }); const GLOB = "*/seed"; void ALL; void GLOB;').length > 0, true, "B2: the same on one line");
   assert.equal(guardProblems("export const POST = route(async (req, _ctx?, _w = resetDemo()) => {\n  await requireAdmin(req, await getDb());\n  return json({});\n});").length > 0, true, "C: work in a parameter default");
 });
 
