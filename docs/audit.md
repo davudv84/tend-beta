@@ -83,6 +83,18 @@ included), so a rewrite is *detected* even though the trigger cannot *prevent* i
 altered oldest entry as well as an interior rewrite. Without a kept checkpoint, a database owner who rewrites and recomputes
 the whole chain leaves no trace Tend can see. Other tables (`authorizations`, `reviews`) have no such chain.
 
+### Automatic checkpoint line
+
+A server instance writes one log line, `{"tend":"audit.checkpoint","firstSeq":…,"firstHash":"…","headSeq":…,"head":"…","at":…}`, at most once an
+hour and only when events were written since its last one (after a response, best effort, never part of a request). To use it, take the four
+values from a line your log platform kept and run `npm run tend -- audit-verify --checkpoint "<firstSeq>:<firstHash>:<headSeq>:<head>"`.
+
+What this gives: a checkpoint the database owner cannot rewrite **if** the log stream is kept somewhere the owner does not control. It is only as
+strong as the log retention and the separation between who can alter the logs and who owns the database; if the same person controls both, it
+adds nothing. What it does not give: it says nothing about events written after the line; it does not cover `auth_events` (not chained); it
+is not signed and not written to write-once storage (both are separate decisions, not provided); an instance that never serves a request on an
+open database writes no line.
+
 ## When the outcome cannot be written
 
 Authorizing and acting are separate steps. `authorization.consumed` is written in the same transaction as the consume. The
@@ -119,6 +131,6 @@ These hold only if you set Tend up for them:
 ## Not implemented
 
 - Named approvers and per-person accounts.
-- Automatic off-site anchoring of the checkpoint (today you keep it yourself; `audit-verify` prints it and re-checks against it).
+- A signed checkpoint and write-once storage for it. The server logs an unsigned checkpoint line hourly (above); keeping and protecting those lines is on the operator.
 - Export of the authentication log, and alerting on it.
 - Retention and export of the log.

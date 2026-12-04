@@ -549,3 +549,21 @@ test("RLS-15 the production incident: a release started with only the owner logi
     await admin.end().catch(() => {});
   }
 });
+
+test("RLS-17 the audit checkpoint under the restricted login: in system context it is the global head; in one tenant's context it would not be", { skip }, async () => {
+  const { logCheckpoint, verifyAudit } = await import("./audit-chain.ts");
+  const w = await world();
+  const line = async (run: <T>(f: () => Promise<T>) => Promise<T>) => { delete (globalThis as { __tendCp?: unknown }).__tendCp; const out: string[] = []; await run(() => logCheckpoint(w.db, Date.now(), (l) => out.push(l))); return out.length ? JSON.parse(out[0]) : null; };
+  try {
+    for (let i = 0; i < 3; i++)
+      for (const [ws, key] of [["wa", w.A.apiKey], ["wb", w.B.apiKey]] as const)
+        await asTenant(ws, async () => { const a = (await agentByKey(w.db, key))!; await ingestEvents(w.db, a, [{ type: "task.started", data: { taskId: `t${i}`, title: ws } }]); });
+    const full = await asSystem(() => verifyAudit(w.db));
+    assert.ok(full.ok);
+    const sys = await line((f) => asSystem(f));
+    assert.deepEqual([sys.firstSeq, sys.firstHash, sys.headSeq, sys.head], [full.firstChained, full.firstHash, full.headSeq, full.head]);
+    assert.equal((await asSystem(() => verifyAudit(w.db, 2_000, sys))).ok, true);
+    const tenant = await line((f) => asTenant("wa", f));
+    assert.ok(!tenant || tenant.head !== full.head, "one tenant's view is not the global head: the system context is needed");
+  } finally { await w.close(); }
+});

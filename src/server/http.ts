@@ -1,6 +1,6 @@
 import { isIP } from "node:net";
 import { currentSession, type Session } from "./session.ts";
-import { bindSystem, bindWorkspace, dbContext, setActor, withRequestContext } from "./db-context.ts";
+import { asSystem, bindSystem, bindWorkspace, dbContext, setActor, withRequestContext } from "./db-context.ts";
 import { securityEvent } from "./security-events.ts";
 import { config } from "./config.ts";
 import type { Q } from "./db.ts";
@@ -60,6 +60,10 @@ export function route<C>(fn: (req: Request, ctx: C) => Promise<Response> | Respo
   return (req: Request, ctx: C) => withRequestContext(async () => {
     // Site-only showcase (src/lib/site-only.ts): no API at all; refused before the route's own code (or the database) is reached.
     if (process.env.TEND_SITE_ONLY === "1") return json({ error: "not_found", message: "Not available on this site." }, 404);
+    // The audit checkpoint (audit-chain.ts logCheckpoint) goes to the log stream after the response, for at most 5 s, only on an already-open database.
+    const opened = (globalThis as { __tendDb?: Promise<Q> }).__tendDb;
+    if (opened && Date.now() - ((globalThis as { __tendCp?: { at: number } }).__tendCp?.at ?? 0) >= 3_600_000)
+      await afterResponse(() => Promise.race([opened.then(async (d) => asSystem(async () => (await import("./audit-chain.ts")).logCheckpoint(d))), new Promise((r) => setTimeout(r, 5_000).unref())]));
     try {
       const res = await fn(req, ctx);
       await deliverQueued();

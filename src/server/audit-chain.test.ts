@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { verifyAudit, type Checkpoint } from "./audit-chain.ts";
+import { logCheckpoint, verifyAudit, type Checkpoint } from "./audit-chain.ts";
+import { json, route } from "./http.ts";
 import { allowEventRemoval, MIGRATIONS, memoryDb, pglite } from "./db.ts";
 import { seedDemo } from "./demo.ts";
 import { registerAgent, setPolicy } from "./repo.ts";
@@ -132,4 +133,66 @@ test("events written after the seq-binding migration verify across the v1→v2 b
   await db2.tx(async (q) => { await allowEventRemoval(q); await q.run("UPDATE events SET data = '{\"x\":1}' WHERE id = 'v2-1'"); });
   assert.equal((await verifyAudit(db2)).ok, false, "a v2-side change is caught");
   await db2.close();
+});
+
+// SF-03: the server writes the checkpoint to the log stream itself.
+const fresh = () => { delete (globalThis as { __tendCp?: unknown }).__tendCp; };
+const lines = async (db: Awaited<ReturnType<typeof memoryDb>>, at: number) => { const out: string[] = []; await logCheckpoint(db, at, (l) => out.push(l)); return out.map((l) => JSON.parse(l)); };
+
+test("CP-1 the logged checkpoint line holds values verifyAudit accepts as a checkpoint", async () => {
+  fresh();
+  const db = await withHistory();
+  const [line] = await lines(db, Date.now());
+  assert.equal(line.tend, "audit.checkpoint");
+  assert.deepEqual(Object.keys(line).sort(), ["at", "firstHash", "firstSeq", "head", "headSeq", "tend"]);
+  const cp: Checkpoint = { firstSeq: line.firstSeq, firstHash: line.firstHash, head: line.head, headSeq: line.headSeq };
+  assert.equal((await verifyAudit(db, 2_000, cp)).ok, true);
+  const bare = await verifyAudit(db);
+  assert.ok(bare.ok && bare.head === line.head && bare.headSeq === line.headSeq && bare.firstHash === line.firstHash && bare.firstChained === line.firstSeq, "the same four values a full walk gives");
+  await db.close();
+});
+
+test("CP-2 the drill: the owner deletes the oldest events; a bare walk passes, the logged checkpoint catches it", async () => {
+  fresh();
+  const db = await withHistory();
+  const [line] = await lines(db, Date.now());
+  await tamper(db, "DELETE FROM events WHERE seq IN (SELECT seq FROM events ORDER BY seq LIMIT 3)");
+  assert.equal((await verifyAudit(db)).ok, true, "a bare walk is blind to it");
+  const pinned = await verifyAudit(db, 2_000, { firstSeq: line.firstSeq, firstHash: line.firstHash, head: line.head, headSeq: line.headSeq });
+  assert.equal(pinned.ok, false);
+  assert.match((pinned as { reason: string }).reason, /oldest kept events were removed/);
+  await db.close();
+});
+
+test("CP-3 at most one line an hour, and none when no event was written since the last", async () => {
+  fresh();
+  const db = await withHistory();
+  const t = Date.now();
+  assert.equal((await lines(db, t)).length, 1);
+  await registerAgent(db, { name: "B", model: "m", provider: "Custom" });
+  assert.equal((await lines(db, t + 59 * 60_000)).length, 0, "new events, but not yet an hour");
+  assert.equal((await lines(db, t + 61 * 60_000)).length, 1, "an hour on, with new events");
+  assert.equal((await lines(db, t + 123 * 60_000)).length, 0, "an hour on, no new events");
+  await db.close();
+});
+
+test("CP-4 through route(): the line is written after a request on an open database, and a failing read never reaches the caller", async () => {
+  const saved = console.warn; const g = globalThis as { __tendDb?: unknown };
+  const seen: string[] = [];
+  console.warn = (l: string) => { seen.push(String(l)); };
+  const handler = route(async () => json({ ok: 1 }));
+  const call = async () => { const r = await handler(new Request("http://tend.test/api/x"), {}); await new Promise((r2) => setTimeout(r2, 100)); return r; };
+  try {
+    fresh();
+    const db = await withHistory();
+    g.__tendDb = Promise.resolve(db);
+    assert.equal((await call()).status, 200);
+    assert.equal(seen.filter((l) => l.includes('"audit.checkpoint"')).length, 1);
+    fresh();
+    const down = async () => { throw new Error("down"); };
+    g.__tendDb = Promise.resolve({ get: down, all: down, run: down });
+    const r = await call();
+    assert.deepEqual([r.status, await r.json()], [200, { ok: 1 }], "the request is untouched");
+    await db.close();
+  } finally { console.warn = saved; g.__tendDb = undefined; fresh(); }
 });
