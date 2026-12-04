@@ -74,7 +74,7 @@ test("a sign-up that is forced to lose the race (the winner's row is held open, 
     loser.catch(() => {}); // settled below; an early rejection must not be reported as unhandled
     let waiting = 0;
     for (let i = 0; i < 100 && !waiting; i++) {
-      waiting = (await t.db.get<{ n: number }>("SELECT COUNT(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"))!.n;
+      waiting = (await t.db.get<{ n: number }>("SELECT COUNT(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = 'transactionid'"))!.n;
       if (!waiting) await new Promise((r) => setTimeout(r, 100));
     }
     assert.ok(waiting > 0, "the sign-up is blocked on the winner's row, so the unique-violation path is really the one under test");
