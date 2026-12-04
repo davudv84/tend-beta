@@ -82,8 +82,9 @@ export function redact(text) {
 const INVISIBLE = new RegExp(`[${[[0x00, 0x1f], [0x7f, 0x9f], [0xad, 0xad], [0x34f, 0x34f], [0x61c, 0x61c], [0x115f, 0x1160], [0x180e, 0x180e], [0x200b, 0x200f],
   [0x2028, 0x202e], [0x2060, 0x206f], [0x2800, 0x2800], [0x3164, 0x3164], [0xfeff, 0xfeff], [0xffa0, 0xffa0], [0xfff9, 0xfffb], [0xe0000, 0xe007f], [0xe0100, 0xe01ef]]
   .map(([a, b]) => `${String.fromCodePoint(a)}-${String.fromCodePoint(b)}`).join("")}]+`, "gu");
-// The same characters except tab and line feed, not global (test() on a g regex keeps state between calls).
-const UNSHOWN = new RegExp(`(?![\\t\\n])${INVISIBLE.source}`, "u");
+// What flat() shows as a space other than space, tab and line feed: those characters, and the Unicode spaces \s also matches (U+00A0,
+// U+1680, U+2000-U+200A, U+202F, U+205F, U+3000). Not global (test() on a g regex keeps state between calls).
+const UNSHOWN = new RegExp(`(?![ \\t\\n])(?:${INVISIBLE.source}|\\s)`, "u");
 // A line break is shown as ⏎: "echo done" and a second command on the next line must not read as one harmless echo.
 const flat = (s) => redact(s).replace(/\r?\n|\r/g, " ⏎ ").replace(INVISIBLE, " ").replace(/\s+/g, " ").trim();
 // Cut to fit, and say so: a person must never take the start of a command for all of it.
@@ -118,8 +119,9 @@ export function toRequest(tool, input = {}, cwd = "") {
   else if (kind === "file.write" || kind === "file.read") {
     const p = i.file_path ?? i.path ?? i.notebook_path ?? i.target_file ?? i.pattern ?? "";
     args = { path: whole(p, LIMITS.path) }; what = flat(rel(p));
-    // Glob sends its folder (path) and TEND never sees the pattern, so a pattern that leaves that folder is refused.
-    if (tool === "Glob" && typeof i.pattern === "string" && /^([\\/~]|[A-Za-z]:)|(^|[\\/])\.\.([\\/]|$)/.test(i.pattern)) outside = true;
+    // Glob sends its folder (path) and TEND never sees the pattern, so a pattern that leaves that folder is refused: one that starts at /, ~ or
+    // a drive, has a .. step, or has a {..}, [..] or (..) group holding . / \ or ~ ({..,a}/x, .{.,}/x, .[.]/x and {/,}etc/x leave it).
+    if (tool === "Glob" && typeof i.pattern === "string" && /^([\\/~]|[A-Za-z]:)|(^|[\\/])\.\.([\\/]|$)|\{[^{}]*[./\\~][^{}]*\}|\[[^\]]*[./\\~][^\]]*\]|\([^()]*[./\\~][^()]*\)/.test(i.pattern)) outside = true;
   } else if (kind === "web") { const url = whole(i.url ?? i.query ?? "", LIMITS.url); args = { url }; what = url; }
   else if (kind === "mcp") { args = { tool: name }; what = name; }
   const label = { shell: "Run", "file.write": "Change", "file.read": "Read", web: "Open", mcp: "Use", agent: "Use", other: "Use" }[kind];

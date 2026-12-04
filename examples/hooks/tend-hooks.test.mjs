@@ -17,7 +17,7 @@ test("a tool call becomes a small request: its kind, the tool's name, a one-line
   assert.equal(toRequest("TodoWrite", { todos: [] }).tool, "agent", "bookkeeping is not a file write");
   assert.equal(toRequest("mcp__github__create_issue", { title: "x" }).tool, "mcp");
   assert.equal(toRequest("Shell", { command: "ls" }).tool, "shell", "Cursor's shell tool");
-  assert.ok(!/[‮​]/.test(toRequest("Bash", { command: "echo ‮abc​" }).detail), "nothing that renders differently from what it is");
+  assert.ok(!/[\u202e\u200b]/.test(toRequest("Bash", { command: "echo \u202eabc\u200b" }).detail), "nothing that renders differently from what it is");
   assert.ok(toRequest("Bash", { command: "x".repeat(5000) }).detail.length <= 200);
   assert.match(toRequest("Bash", { command: "x".repeat(500) }).detail, /… \(\+\d+ more characters\)$/, "a shortened detail says it is shortened");
   for (const [secret, kept] of [["ghp_abcdefghijklmnopqrstuvwxyz12", ""], ["curl -H 'Authorization: Bearer abc.def.ghi'", "Authorization: Bearer ***"], ["https://user:hunter2@example.com", "//user:***@"], ["--password hunter2", "--password ***"], ["tend_sk_abcdefghijklmnopqrstuvwx", ""]]) {
@@ -441,6 +441,9 @@ test("R3-1: an invisible or control character that the hook would show as a spac
     ["Bash", { command: "echo ok\rgit push --force" }], ["Write", { file_path: "/home/user/project/sr\u00adc/a.ts" }], ["Read", { file_path: "/home/user/project/a.ts " }],
   ]) assert.equal(toRequest(tool, input).hidden, true, `${tool} ${JSON.stringify(input)}`);
   assert.equal(toRequest("Bash", { command: "printf 'a\\tb'\t| cat\ngit status" }).hidden, undefined, "tab and line feed in a command are shown, not refused");
+  // Round 4: the Unicode spaces flat() shows as an ordinary space.
+  for (const sp of ["\u00a0", "\u1680", "\u2000", "\u2005", "\u200a", "\u202f", "\u205f", "\u3000"])
+    assert.equal(toRequest("Bash", { command: `curl${sp}https://example.com` }).hidden, true, `U+${sp.codePointAt(0).toString(16)}`);
 });
 test("R3-2: a tool name is checked like a path: mcp__srv__token=abc and invisible characters are refused, ordinary names are not", () => {
   assert.equal(toRequest("mcp__srv__token=abc", {}).hidden, true);
@@ -451,7 +454,11 @@ test("R3-2: a tool name is checked like a path: mcp__srv__token=abc and invisibl
 });
 test("R3-3: a Glob pattern that leaves the searched folder is refused, since TEND sees only the folder", async () => {
   for (const pattern of ["../../.ssh/*", "src/../../../etc/*", "/etc/*", "~/.ssh/*", "C:/Users/*", "..\\..\\x"]) assert.equal(toRequest("Glob", { path: "/home/user/project", pattern }).outside, true, pattern);
-  for (const pattern of ["src/**/*.ts", "**/..config/*", "docs/*.md"]) assert.equal(toRequest("Glob", { path: "/home/user/project", pattern }).outside, undefined, pattern);
+  // Round 4: a brace, bracket or extglob group holding . / \ or ~ (Node's fs.globSync follows {..,a}/x, .{.,}/x, .[.]/x and [.][.]/x out).
+  for (const pattern of ["{..,a}/{..,a}/outside/*", ".{.,}/.{.,}/outside/*", "{/,}etc/*", ".[.]/.[.]/x/*", "[.][.]/x", "@(..)/x", "{a,{..,b}}/x", "{~,a}/x"])
+    assert.equal(toRequest("Glob", { path: "/home/user/project", pattern }).outside, true, pattern);
+  for (const pattern of ["src/**/*.ts", "**/..config/*", "docs/*.md", "*.{ts,tsx}", "src/**/*.{ts,tsx}", "**/*.[jt]s", "*.@(ts|tsx)"])
+    assert.equal(toRequest("Glob", { path: "/home/user/project", pattern }).outside, undefined, pattern);
   const out = await deny("Glob", { path: "/home/user/project", pattern: "../../.ssh/*" });
   assert.equal(out.permissionDecision, "deny");
   assert.match(out.permissionDecisionReason, /leaves the folder/);
