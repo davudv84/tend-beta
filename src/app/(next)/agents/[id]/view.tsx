@@ -28,9 +28,11 @@ import { BackLink, Page, PageSkeleton, SectionHeader } from "@/ui/page";
 import { TextLink } from "@/ui/primitives";
 import { useUiPrefs } from "@/ui/prefs-context";
 import { useRuns } from "@/ui/use-runs";
+import { useExperimental } from "@/ui/experimental-context";
 
 export default function View() {
   const t = useT();
+  const experimental = useExperimental();
   const g = t.agentPage;
   const { id } = useParams<{ id: string }>();
   const agent = useAgent(id);
@@ -99,7 +101,7 @@ export default function View() {
           <div className="mt-4 divide-y divide-border">
             {data.mine.length ? data.mine.slice(0, 8).map((c) => <CheckInRow key={c.id} checkIn={c} now={now} showAgent={false} />) : <p className="py-2 text-small text-muted-foreground">{g.noReports}</p>}
           </div>
-          {data.mine.length > 8 && <Link href={`/check-ins?agent=${agent.id}`} className="mt-3 inline-block text-small text-primary underline-offset-4 hover:underline">{g.viewAll(data.mine.length)}</Link>}
+          {data.mine.length > 8 && experimental && <Link href={`/check-ins?agent=${agent.id}`} className="mt-3 inline-block text-small text-primary underline-offset-4 hover:underline">{g.viewAll(data.mine.length)}</Link>}
         </Disclosure>
       )}
       <Disclosure summary={g.details} open={prefs.details} className="mt-3">
@@ -132,7 +134,7 @@ export default function View() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
-          {!hook && <Link href={`/check-ins/new?agent=${agent.id}`} className="inline-flex h-10 items-center gap-2 px-3 text-[14px] text-muted-foreground transition-colors hover:text-foreground"><MessageSquareTextIcon className="size-4" strokeWidth={1.75} aria-hidden /> {g.compose}</Link>}
+          {!connected && experimental && <Link href={`/check-ins/new?agent=${agent.id}`} className="inline-flex h-10 items-center gap-2 px-3 text-[14px] text-muted-foreground transition-colors hover:text-foreground"><MessageSquareTextIcon className="size-4" strokeWidth={1.75} aria-hidden /> {g.compose}</Link>}
           <Gated allowed={canChange} reason={readOnly}>
             <Button variant="secondary" className="h-10 rounded-lg border-border px-4 text-[14px]" onClick={toggle} disabled={!canChange || !agent.integrationEnabled}>
               {paused ? <><PlayIcon /> {g.resume}</> : <><PauseIcon /> {g.pause}</>}

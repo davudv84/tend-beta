@@ -28,11 +28,13 @@ import { KIND_TONE, sentence } from "@/components/feed";
 import { logEvent } from "@/lib/derive";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { dateTime, eventHref, useNow } from "@/lib/format";
+import { useExperimental } from "@/ui/experimental-context";
 import { useStore } from "@/lib/store";
 import type { Agent } from "@/lib/types";
 
 export default function View() {
   const t = useT();
+  const experimental = useExperimental();
   const g = t.oversightPage;
   const agents = useStore((s) => s.agents);
   const checkIns = useStore((s) => s.checkIns);
@@ -228,7 +230,7 @@ export default function View() {
                   const grid = "grid gap-x-6 gap-y-1 px-5 py-3 md:grid-cols-[9rem_6rem_minmax(0,1fr)]";
                   return (
                     <li key={l.id}>
-                      {l.eventId ? <Link href={eventHref(l.eventId)} className={`${grid} transition-colors hover:bg-elevated/60`}>{cells}</Link> : <div className={grid}>{cells}</div>}
+                      {l.eventId && experimental ? <Link href={eventHref(l.eventId)} className={`${grid} transition-colors hover:bg-elevated/60`}>{cells}</Link> : <div className={grid}>{cells}</div>}
                     </li>
                   );
                 })}

@@ -12,6 +12,7 @@ import { clock, dayLabel, eventHref, timeAgo } from "@/lib/format";
 import { useStore } from "@/lib/store";
 import type { Agent, CheckIn, ReviewStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { useExperimental } from "@/ui/experimental-context";
 
 export const KIND_TONE: Record<EventKind, Tone> = {
   check_in: "sage", task: "muted", conflict: "amber", context: "amber", review: "amber", decision: "white", authorization: "sage", control: "muted", alert: "amber",
@@ -35,6 +36,7 @@ function useAgentMap() {
 /** Chronological feed. Items that arrive after mount fade in; nothing else moves. */
 export function Feed({ events, now, grouped, className }: { events: TimelineEvent[]; now: number; grouped?: boolean; className?: string }) {
   const t = useT();
+  const experimental = useExperimental();
   const agents = useAgentMap();
   const name = (id: string) => agents.get(id)?.name ?? id;
   const [mountedAt] = useState(() => Date.now());
@@ -57,14 +59,14 @@ export function Feed({ events, now, grouped, className }: { events: TimelineEven
               </span>
               {e.note && <span className="mt-0.5 block text-small leading-relaxed text-faint">{t.quote(e.note)}</span>}
             </span>
-            {(e.checkInId || e.eventId) && <ChevronRightIcon className="mt-0.5 size-4 shrink-0 text-faint opacity-0 transition-opacity group-hover:opacity-100" />}
+            {(e.checkInId || e.eventId) && experimental && <ChevronRightIcon className="mt-0.5 size-4 shrink-0 text-faint opacity-0 transition-opacity group-hover:opacity-100" />}
           </>
         );
         const row = "group flex gap-3 rounded-md px-2 py-2 -mx-2";
         return (
           <motion.li key={e.id} initial={e.at > mountedAt ? { opacity: 0, y: -4 } : false} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4, ease: "easeOut" }}>
             {header && <p className="eyebrow mt-6 mb-2 first:mt-0">{day}</p>}
-            {e.checkInId || e.eventId ? (
+            {(e.checkInId || e.eventId) && experimental ? (
               <Link href={e.checkInId ? `/check-ins/${e.checkInId}` : eventHref(e.eventId!)} className={cn(row, "transition-colors hover:bg-elevated/60")}>{body}</Link>
             ) : (
               <div className={row}>{body}</div>
@@ -92,9 +94,11 @@ export function ReviewBadge({ status }: { status?: ReviewStatus }) {
 
 export function CheckInRow({ checkIn, agent, now, showAgent = true }: { checkIn: CheckIn; agent?: Agent; now: number; showAgent?: boolean }) {
   const t = useT();
+  const experimental = useExperimental();
   const ev = checkInEvent(checkIn);
-  return (
-    <Link href={`/check-ins/${checkIn.id}`} className="group flex items-center gap-4 px-2 py-3.5 transition-colors hover:bg-elevated/50 md:px-3">
+  const cls = "group flex items-center gap-4 px-2 py-3.5 transition-colors hover:bg-elevated/50 md:px-3";
+  const body = (
+    <>
       {showAgent && agent && <AgentAvatar agent={agent} size="sm" />}
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm">
@@ -106,6 +110,7 @@ export function CheckInRow({ checkIn, agent, now, showAgent = true }: { checkIn:
       <AnswerGlyphs checkIn={checkIn} className="hidden sm:inline-flex" />
       <ReviewBadge status={checkIn.review?.status} />
       <span className="min-w-16 shrink-0 text-right font-mono text-xs whitespace-nowrap text-faint tabular-nums">{timeAgo(checkIn.createdAt, now)}</span>
-    </Link>
+    </>
   );
+  return experimental ? <Link href={`/check-ins/${checkIn.id}`} className={cls}>{body}</Link> : <div className={cls}>{body}</div>;
 }

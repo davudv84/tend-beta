@@ -126,7 +126,8 @@ test("the whole application is one product: every screen sits in the one shell, 
   assert.match(src("src/app/(next)/connect/view.tsx"), /href="\/integrations"/, "the full list of integrations stays one click from Connect");
   assert.match(src("src/app/(next)/integrations/view.tsx"), /href=\{`\/connect\?provider=/, "connecting an agent stays one click from Integrations");
   const settings = src("src/app/(next)/settings/view.tsx");
-  for (const href of ["/developers", "/labs"]) assert.ok(settings.includes(`"${href}"`), `${href} stays reachable, from Settings`);
+  assert.ok(settings.includes('"/developers"'), "/developers stays reachable, from Settings");
+  assert.ok(!settings.includes('"/labs"'), "Labs is a demo-only surface (src/lib/experimental.ts): Settings does not link to it");
   assert.match(shell, /key: "daily"[\s\S]*?item\("home"[\s\S]*?item\("assistants"[\s\S]*?item\("approvals"[\s\S]*?item\("activity"[\s\S]*?item\("policies"[\s\S]*?key: "setup"[\s\S]*?item\("integrations"[\s\S]*?item\("verification"/, "two groups: the daily screens first, then setup (connecting an agent and the checks)");
 });
 

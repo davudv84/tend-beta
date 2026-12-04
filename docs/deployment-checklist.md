@@ -66,6 +66,9 @@ of the values (`umask 077`, delete it afterwards); it cannot replace the deploym
 Also in the Preview scope: `TEND_DEMO=0`. The demo (on by default) seeds synthetic agents on every dashboard poll and its retention needs DELETE rights the
 restricted login deliberately lacks.
 
+`TEND_EXPERIMENTAL` (default off) shows the demo-only pages (Sanctuary, reflections, research, check-ins, Labs, prototype). Never set it in a customer
+or beta deployment; unset, or anything but `1`, answers 404 for them.
+
 ## 4. Deploy the preview and check
 
 | Check | How | Expect |
