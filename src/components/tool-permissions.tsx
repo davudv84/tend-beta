@@ -10,6 +10,7 @@ import { applyChoices, choiceOf, type Choice, type Effect, type PolicyView, type
 import { call, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { Disclosure } from "@/ui/disclosure";
+import { useCan } from "@/ui/use-can";
 
 const CHOICES: Choice[] = ["allow", "ask", "never"];
 
@@ -35,6 +36,7 @@ export function ToolPermissions({ agentId, suggest, onView }: {
   const p = t.tools;
   const getPolicy = useStore((s) => s.getPolicy);
   const savePolicy = useStore((s) => s.savePolicy);
+  const canEdit = useCan("manage");
   const [view, setView] = useState<PolicyView | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [draft, setDraft] = useState<Record<string, Choice>>({});
@@ -134,7 +136,7 @@ export function ToolPermissions({ agentId, suggest, onView }: {
   };
 
   return (
-    <div className="grid gap-4">
+    <fieldset disabled={!canEdit} className="grid min-w-0 gap-4 border-0 p-0">
       <p className="text-small text-muted-foreground">{p.intro}</p>
       {!view.valid && <p role="alert" className="text-small text-amber">{p.invalid}</p>}
       <ul className="divide-y divide-border border-y border-border">
@@ -225,6 +227,6 @@ export function ToolPermissions({ agentId, suggest, onView }: {
         </div>
       </Disclosure>
       <p className="text-caption text-faint">{p.enforcedNote}</p>
-    </div>
+    </fieldset>
   );
 }

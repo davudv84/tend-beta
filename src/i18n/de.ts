@@ -91,6 +91,7 @@ export const de: Dict = {
     clipboard: "Kein Zugriff auf die Zwischenablage",
     readOnlyPublic: "Demo im Lesemodus: Besucher können alles erkunden, aber nichts verändern.",
     readOnlySignIn: "Melden Sie sich als Admin an, um Änderungen vorzunehmen.",
+    readOnlyRole: "Ihre Rolle in diesem Arbeitsbereich erlaubt das nicht.",
     readOnlyDemo: "Dieses Demo-Konto kann nur lesen. In Ihrem eigenen Arbeitsbereich würden Sie hier entscheiden.",
     demoBanner: "YC Demo: ein Konto zum Ansehen, mit Beispiel-Agenten und Beispiel-Aktivität. Schauen Sie sich frei um; was Sie hier anklicken, ändert nichts.",
     source: (s) => `Quelle: ${s}`,

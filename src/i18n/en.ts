@@ -96,6 +96,7 @@ export const en = {
     clipboard: "Couldn’t access the clipboard",
     readOnlyPublic: "Read-only demo: visitors can explore but not change anything.",
     readOnlySignIn: "Sign in as an operator to make changes.",
+    readOnlyRole: "Your role in this workspace does not allow this.",
     readOnlyDemo: "This demo account is read-only. In your own workspace, this is where you would decide.",
     demoBanner: "YC Demo: a read-only account with sample agents and sample activity. Look around freely; nothing you click here changes anything.",
     source: (s: string) => `source: ${s}`,

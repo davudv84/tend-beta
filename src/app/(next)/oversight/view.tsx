@@ -30,6 +30,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { dateTime, eventHref, useNow } from "@/lib/format";
 import { useStore } from "@/lib/store";
 import type { Agent } from "@/lib/types";
+import { useCan } from "@/ui/use-can";
 
 export default function View() {
   const t = useT();
@@ -42,7 +43,7 @@ export default function View() {
   const requests = useStore((s) => s.requests);
   const authorizations = useStore((s) => s.authorizations);
   // The demo account sees everything an operator sees; its controls are shown off, and the server refuses them anyway.
-  const canChange = useStore((s) => !!s.viewer?.canAct && !s.viewer.readOnly);
+  const canChange = useCan("operate");
   const skew = useStore((s) => s.skew);
   const readOnly = useReadOnlyReason();
   const now = useNow() + skew;

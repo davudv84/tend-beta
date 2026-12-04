@@ -15,6 +15,7 @@ import { FirstRun } from "@/ui/first-run";
 import { Page, PageSkeleton } from "@/ui/page";
 import { Card, buttonClass } from "@/ui/primitives";
 import { useRuns } from "@/ui/use-runs";
+import { useCan } from "@/ui/use-can";
 
 /** Search appears once a list is long enough to need it. */
 const SEARCH_AT = 6;
@@ -26,6 +27,7 @@ export default function View() {
   const ready = useStore((s) => s.ready);
   const status = useStore((s) => s.status);
   const canAct = useStore((s) => !!s.viewer?.canAct);
+  const canManage = useCan("manage");
   const agents = useStore((s) => s.agents);
   const authorizations = useStore((s) => s.authorizations);
   const skew = useStore((s) => s.skew);
@@ -55,7 +57,7 @@ export default function View() {
           <h1 className="text-[32px] leading-[1.15] font-medium tracking-[-0.02em]">{t.ui.nav.assistants}</h1>
           <p className="mt-2 text-[15px] text-muted-foreground">{g.sub}</p>
         </div>
-        {canAct && <Link href="/connect" className={buttonClass()}>{g.register}</Link>}
+        {canManage && <Link href="/connect" className={buttonClass()}>{g.register}</Link>}
       </header>
 
       <Card className="mt-8">
