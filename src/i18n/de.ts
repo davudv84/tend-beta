@@ -836,7 +836,7 @@ export const de: Dict = {
           ["Gateway — empfohlen", "TEND verwahrt die Zugangsdaten und führt das Werkzeug selbst aus, ein Mal, nachdem der Aufruf erlaubt wurde. Ihr Agent hat den Schlüssel nie und kann TEND für dieses Werkzeug nicht umgehen. Das ist die echte Durchsetzungsgrenze; nutzen Sie es für alles, was Geld bewegt oder echte Systeme berührt."],
           ["Kontrollpunkt — kooperativ, schwächer", "Ihr Agent fragt TEND vor jeder Aktion und handelt nur nach einem Ja. Schnell eingebaut mit TENDs Adaptern, Hooks und MCP-Proxy und gut für Demos oder einen Agenten, dem Sie bereits vertrauen — aber es beruht auf Mitwirkung: Ein Agent, der die Prüfung auslässt oder die Zugangsdaten selbst hat, kann ohne TEND handeln. Es ist keine Grenze gegen einen kompromittierten Agenten."],
         ] as [string, string][],
-        failTitle: "Wenn etwas schiefgeht, wird die Aktion abgelehnt",
+        failTitle: "Wenn etwas schiefgeht, lehnt TEND die Aktion ab",
         failBody: "Ist TEND nicht erreichbar, antwortet mit einem Fehler oder ist die Datenbank nicht verfügbar, läuft die geschützte Aktion nicht. Ein unlesbarer Regelsatz verweigert alles. Jeder erlaubte Aufruf läuft höchstens einmal: Eine Wiederholung oder derselbe Aufruf zweimal wird abgelehnt.",
         end: "Setzen Sie einen Kontrollpunkt vor Ihren ersten Agenten",
         endLink: "Sicherheitsgrenzen lesen",
@@ -849,7 +849,7 @@ export const de: Dict = {
         does: "Was es tut (getestet)",
         doesItems: [
           ["Fragt vor dem Handeln", "Eine abgesicherte Aktion läuft erst, nachdem TEND sie erlaubt hat, per Regel oder durch einen Menschen, und dann nur einmal, mit genau dem Werkzeug, der Aktion und dem Text, die freigegeben wurden. Eine geänderte Anfrage, eine wiederverwendete oder abgelaufene Freigabe oder ein widerrufener Schlüssel wird abgelehnt."],
-          ["Blockiert im Fehlerfall", "Ist TEND nicht erreichbar, antwortet mit einem Fehler oder ist die Datenbank nicht verfügbar, führen Gateway, Hooks und SDK-Adapter die Aktion nicht aus. Ein unlesbarer Regelsatz verweigert alles."],
+          ["Schließt im Fehlerfall", "Ist TEND nicht erreichbar, antwortet mit einem Fehler oder ist die Datenbank nicht verfügbar, führen Gateway, Hooks und SDK-Adapter die Aktion nicht aus. Ein unlesbarer Regelsatz verweigert alles."],
           ["Eine Richtlinie für viele Agenten", "Eine zentrale Richtlinie gilt für jeden zugeordneten Agenten ab dem Moment, in dem sie sich ändert. Die eigenen Regeln eines Agenten können eine geregelte Aktion strenger machen, nie lockerer."],
           ["Prüft Argumente", "Eine Regel kann davon abhängen, womit ein Werkzeug aufgerufen wird. Die Freigabe gilt nur für genau diese Argumente; ein fehlendes oder fehlerhaftes Argument erfüllt nie eine Bedingung."],
           ["Jeder Aufruf höchstens einmal", "Erlaubte Aufrufe werden in einem Schritt freigegeben und verbraucht. Eine Wiederholung nach verlorener Antwort oder derselbe Aufruf zweimal wird abgelehnt statt erneut ausgeführt."],
