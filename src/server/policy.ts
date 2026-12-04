@@ -246,11 +246,22 @@ const tooDeep = (root: unknown, max: number) => {
   return false;
 };
 
+/** Whether a value holds a non-finite number or an integer that is not exactly representable. Iterative, like tooDeep. */
+const hasUnsafeNumber = (root: unknown) => {
+  const stack = [root];
+  while (stack.length) {
+    const v = stack.pop();
+    if (typeof v === "number" && (!Number.isFinite(v) || (Number.isInteger(v) && !Number.isSafeInteger(v)))) return true;
+    if (v && typeof v === "object") stack.push(...Object.values(v));
+  }
+  return false;
+};
+
 /**
  * Validates what an agent asks to do. Strict on purpose: no coercion, no trimming, no truncation
  * (two different payments must never collapse into the same request) and no unknown fields.
  */
-export function parseAuthRequest(input: unknown): { ok: true; request: AuthRequest } | { ok: false; errors: string[] } {
+export function parseAuthRequest(input: unknown): { ok: true; request: AuthRequest } | { ok: false; errors: string[]; code?: "unsafe_number" } {
   if (!input || typeof input !== "object" || Array.isArray(input)) return { ok: false, errors: ["body must be a JSON object"] };
   const o = input as Record<string, unknown>;
   const errors: string[] = [];
@@ -286,6 +297,8 @@ export function parseAuthRequest(input: unknown): { ok: true; request: AuthReque
       else args = o.args as Record<string, unknown>;
     }
   }
+  // JSON.stringify (the fingerprint) writes Infinity/NaN as null and a number past 2^53 as its rounded neighbour, so two different requests would bind alike.
+  if (!errors.length && args && hasUnsafeNumber(args)) return { ok: false, errors: ["args must not contain non-finite numbers or integers outside the safe range (±2^53-1); send them as strings"], code: "unsafe_number" };
   if (errors.length || !tool || !action) return { ok: false, errors };
   return { ok: true, request: { tool, action, resource, detail, ...(args && { args }) } };
 }

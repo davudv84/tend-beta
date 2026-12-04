@@ -123,7 +123,7 @@ export async function sweepExpired(db: DB, now: number) {
 /** Asks to do something sensitive. Denials are stored too (they are part of the audit trail) and answered with 403. */
 export async function requestAuthorization(db: DB, agent: Agent, body: unknown, idemKey: string | null, now = Date.now(), { spend = false } = {}) {
   const parsed = parseAuthRequest(body);
-  if (!parsed.ok) throw new HttpError(422, "invalid_request", "The authorization request did not validate.", { errors: parsed.errors });
+  if (!parsed.ok) throw new HttpError(parsed.code ? 400 : 422, parsed.code ?? "invalid_request", "The authorization request did not validate.", { errors: parsed.errors });
   if (idemKey !== null && !ID.test(idemKey)) throw new HttpError(422, "invalid_idempotency_key", "Idempotency-Key must be 1–64 characters of letters, digits, _ . : -");
   const r = parsed.request, fp = fingerprint(agent.id, r);
   await sweepExpired(db, now); // committed on its own: the checks below may throw and roll their transaction back
@@ -209,7 +209,7 @@ export async function consumeAuthorization(db: DB, agent: Agent, id: string, bod
   const { token, ...rest } = body as Record<string, unknown>;
   if (typeof token !== "string" || !TOKEN.test(token)) throw new HttpError(403, "invalid_token", "The authorization token is missing or malformed.");
   const parsed = parseAuthRequest(rest);
-  if (!parsed.ok) throw new HttpError(422, "invalid_request", "The execution parameters did not validate.", { errors: parsed.errors });
+  if (!parsed.ok) throw new HttpError(parsed.code ? 400 : 422, parsed.code ?? "invalid_request", "The execution parameters did not validate.", { errors: parsed.errors });
   const th = hashKey(token), fp = fingerprint(agent.id, parsed.request);
 
   const out = await db.tx(async (q): Promise<{ row: Row } | { err: HttpError }> => {
@@ -264,7 +264,7 @@ export async function consumeAuthorization(db: DB, agent: Agent, id: string, bod
  */
 export async function spendApproved(db: DB, agent: Agent, id: string, body: unknown, now = Date.now()) {
   const parsed = parseAuthRequest(body);
-  if (!parsed.ok) throw new HttpError(422, "invalid_request", "The execution parameters did not validate.", { errors: parsed.errors });
+  if (!parsed.ok) throw new HttpError(parsed.code ? 400 : 422, parsed.code ?? "invalid_request", "The execution parameters did not validate.", { errors: parsed.errors });
   const fp = fingerprint(agent.id, parsed.request);
   const out = await db.tx(async (q): Promise<{ row: Row } | { err: HttpError }> => {
     await q.lockEvents();

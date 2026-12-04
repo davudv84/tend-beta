@@ -176,3 +176,13 @@ test("F-04: a workspace cannot register unlimited agents", async () => {
   await assert.rejects(registerAgent(db, { name: "one too many", model: "m", provider: "Custom" }, "u", "ws_test"), (e: { status?: number; code?: string }) => e.status === 429 && e.code === "too_many_agents");
   await registerAgent(db, { name: "other workspace is unaffected", model: "m", provider: "Custom" }, "u", "ws_other");
 });
+
+test("SF-14: args with a non-finite number or an unsafe integer do not parse, so they cannot share a fingerprint", () => {
+  const p = (args: unknown) => parseAuthRequest({ tool: "t", action: "a", args });
+  for (const bad of [{ n: 2 ** 53 }, { n: -(2 ** 53) }, { a: { b: [1, Infinity] } }, { n: NaN }, { n: JSON.parse("1e400") }, { n: 1e21 }]) {
+    const r = p(bad);
+    assert.equal(r.ok, false, JSON.stringify(bad));
+    assert.equal((r as { code?: string }).code, "unsafe_number");
+  }
+  for (const good of [{ n: 2 ** 53 - 1 }, { n: -(2 ** 53 - 1) }, { n: 0.1 }, { n: 5e-324 }]) assert.equal(p(good).ok, true, JSON.stringify(good));
+});
