@@ -884,7 +884,7 @@ export const en = {
           ["No independent review yet", "TEND has had no independent security review yet, and it may be unavailable at times. The dashboard must be open to see what waits for you."],
         ] as [string, string][],
         breakTitle: "Try to break it",
-        breakBody: "Find a way to run a call TEND didn’t approve, reuse an approval, or edit the log unseen. Use your own instance and fictional data, and tell us privately with the steps.",
+        breakBody: "Find a way to run a call TEND didn’t approve, reuse an approval, or edit the log unseen. Use your own instance and fictional data, and report it privately through GitHub’s private vulnerability reporting, with the steps.",
         breakContact: "Report a bypass",
         breakSource: "Read the source",
         reportTitle: "Found a problem?",

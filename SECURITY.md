@@ -2,26 +2,23 @@
 
 ## Reporting a vulnerability
 
-Report suspected vulnerabilities privately, not in a public issue:
+Report suspected vulnerabilities privately, not in a public issue or pull request:
 
-- **GitHub private vulnerability reporting** on this repository (Security tab, "Report a vulnerability"), or
-- the security contact address published on the TEND website. **Before launch, the maintainers must set one and add it here**; until then use
-  GitHub's private reporting.
+**https://github.com/davudv84/tend-beta/security/advisories/new** (GitHub private vulnerability reporting; also reachable from the
+repository's Security tab, "Report a vulnerability"). Only the maintainers can see the report.
+
+There is no security e-mail address yet. TODO(founder): decide whether to publish one; until then GitHub is the only channel.
 
 Please include what you did, what you expected, what happened, and the version or commit. Use only your own accounts and synthetic data. Do not
-access other people's data, run denial-of-service tests, or test the hosted service beyond your own workspace.
+access other people's data, run denial-of-service tests, or test the hosted service beyond your own workspace. Do not disclose the problem
+publicly until a fix is available or we have agreed on a date with you.
 
-What to expect (targets, not contractual):
+What happens next: a maintainer reads the report, tries to reproduce it, and replies in the GitHub advisory thread. A confirmed issue is fixed
+and then published as a GitHub security advisory, crediting the reporter if they wish.
 
-| Step | Target |
-| --- | --- |
-| Acknowledgement | 3 working days |
-| First assessment (severity, whether it reproduces) | 10 working days |
-| Fix or mitigation for critical / high findings | 30 days |
-| Fix for medium / low | next planned release |
-| Public advisory | after a fix is available, coordinated with the reporter |
-
-We do not take legal action against good-faith research that follows this policy.
+- TODO(founder): response-time commitments (acknowledgement, first assessment, time to fix). None are promised until you set them.
+- TODO(founder): safe-harbour / legal-protection wording for good-faith researchers. It needs your or a lawyer's decision; none is promised here.
+- TODO(founder): whether there is a bounty (there is none today).
 
 ## Supported versions
 

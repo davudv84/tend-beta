@@ -871,7 +871,7 @@ export const de: Dict = {
           ["Noch keine unabhängige Prüfung", "TEND hatte noch keine unabhängige Sicherheitsprüfung und kann zeitweise nicht erreichbar sein. Das Dashboard muss offen sein, damit Sie sehen, was auf Sie wartet."],
         ] as [string, string][],
         breakTitle: "Versuchen Sie, es zu umgehen",
-        breakBody: "Finden Sie einen Weg, einen nicht freigegebenen Aufruf auszuführen, eine Freigabe wiederzuverwenden oder das Protokoll unbemerkt zu ändern. Nutzen Sie Ihre eigene Instanz und erfundene Daten, und schreiben Sie uns vertraulich mit den Schritten.",
+        breakBody: "Finden Sie einen Weg, einen nicht freigegebenen Aufruf auszuführen, eine Freigabe wiederzuverwenden oder das Protokoll unbemerkt zu ändern. Nutzen Sie Ihre eigene Instanz und erfundene Daten, und melden Sie es vertraulich über die private Schwachstellenmeldung von GitHub, mit den Schritten.",
         breakContact: "Eine Umgehung melden",
         breakSource: "Den Quellcode lesen",
         reportTitle: "Ein Problem gefunden?",
