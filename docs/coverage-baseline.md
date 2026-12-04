@@ -25,7 +25,7 @@ The report gives line, branch and function %, but uncovered *lines* only (not br
 | http.ts | 93.91 | 92.86 | 90.00 | 43-50 (afterResponse fallback), 193-196 (requireAdmin after the 404 check) |
 | session.ts | 99.10 | 98.82 | 100.00 | 45-46 (invalid URL in loopback check) |
 | accounts.ts | 99.18 | 88.30 | 97.37 | 155-157 (duplicate-email race) |
-| mfa.ts | 98.15 | 80.95 | 100.00 | 27-28 (production without key -> 503) |
+| mfa.ts | 98.15 | 80.95 | 100.00 | 27-28 (the development fallback that stores a `plain.` secret; the production 503 is covered by MFA-5) |
 | rbac.ts | 100.00 | 100.00 | 100.00 | |
 | members.ts | 100.00 | 75.00 | 100.00 | |
 | repo.ts | 100.00 | 93.97 | 100.00 | |
@@ -49,7 +49,7 @@ Note on `public/sdk/tend.mjs`: the low number is not an untested gate. `examples
 1. `audit-chain.ts` 78-81: a checkpoint whose head row is gone or has a different hash (tail truncation / rewrite of history up to the checkpoint) returns ok:false. Deny path of the verifiable-audit pillar, no test reaches it. The existing checkpoint tests cover oldest-event, deleted prefix and interior rewrite only. Not in the PG tests either (`grep headSeq` finds only `audit-chain.test.ts`).
 2. `http.ts` 193-196: `requireAdmin` past the disabled check. No test names `admin_required`: nothing asserts that a normal operator gets 403, nor that the admin scope is bound. Authorization deny path.
 3. `db-context.ts` 58-61 and 42-44: `contextSettings` rejects a workspace id not matching the pattern (the value is written into SQL as a literal); `bindSystem` outside a request. The injection guard has no direct test. RLS tests (PG) exercise the happy context only.
-4. `mfa.ts` 27-28: production with no key must fail with 503 `mfa_unavailable`; the one existing assertion is the non-production path and the 503 branch is unreached.
+4. `mfa.ts` 27-28: the uncovered lines are the development path without a key (`plain.` secret); the production 503 is asserted in MFA-5 (corrected: the first version of this note had it backwards).
 5. `gateway.ts` sandbox `catch` branches (7 of them): all fail closed (`not_found`, `read_failed`, `delete_failed`, `sandbox_unavailable`). `postgres.test.ts` runs the sandbox tools only on success, so PG does not cover them. Lower risk because every branch throws.
 6. `db.ts` 539-667, 790-954: isolation set-up and pool open. Covered in CI by `rls.test.ts` (RLS-1, -5, -8, -9, -12, -13, -15) and `postgres.test.ts`; this is a measurement gap here, not a test gap.
 7. `accounts.ts` 155-157: two sign-ups racing on one address answered like an existing address (no enumeration). Needs a real unique violation; `hardening.test.ts:72` only checks the error text is redacted. PostgreSQL race test would cover it; none exists.
@@ -73,3 +73,19 @@ Note on `public/sdk/tend.mjs`: the low number is not an untested gate. `examples
 ## CI recommendation
 
 Measuring is cheap: no dependency; the instrumented run took 6m58s locally (I did not time a plain `npm test` for comparison). Add a non-blocking step to the `test` job in `.github/workflows/security.yml`: run the same command, upload the report as an artifact, and in the `postgres` job run it on the PostgreSQL-only files with `--test-coverage-include='src/server/db*.ts'`, so the isolation code counts. No threshold gate yet: gather three to five runs, then consider a floor per security module (authz, policy, gateway, audit-chain, rbac) that only goes up. Node's report prints lines only for uncovered code; use `--test-reporter=lcov` if branch-level gaps are needed.
+
+## T-11b: what was written
+
+New file `src/server/deny-paths.test.ts` (9 tests, run without PostgreSQL) and `src/server/postgres-signup.test.ts` (1 test, CI-verified only: needs `TEND_TEST_DATABASE_URL`). Each deny-path test was checked by neutralising the check it protects and restoring it afterwards.
+
+| Gap | Test | Check neutralised: test fails |
+|---|---|---|
+| 1 head deleted / rewritten | `deny-paths` 1, 2 | `audit-chain.ts` head block: yes |
+| 2 other history's checkpoint | `deny-paths` 3 | same block: yes (head-only check) |
+| 3 admin routes | `deny-paths` 4 (routes found in source, 5 today) | `http.ts` `!s.admin` throw: yes |
+| 4 hostile workspace id | `deny-paths` 5 | `db-context.ts` revalidation: yes |
+| 9 MFA key | `deny-paths` 6 | `mfa.ts` production 503: yes |
+| 6 tool failures | `deny-paths` 7, 8 | `gateway.ts` invoke failure branch: yes |
+| 10 sign-up race | `deny-paths` 9 (simulated race) and `postgres-signup` (real pool) | `accounts.ts` `users_email_key` catch: yes (unit); PostgreSQL version not run locally |
+
+Corrections to the list above: #5 already exists (`sandbox-tools.test.ts` "a revoked key stops new requests at once and cancels an approval it had not used yet"); #7 has no feature behind it (there is no self-approval setting in the code); #8 operators are covered by RBAC-4. Uppercase is a legal workspace id (`/^[A-Za-z0-9_.:-]{1,64}$/`); the test pins that instead of treating it as hostile. The caller of a failed tool only ever sees `tool_error` (by design, no oracle for which files exist), so the specific causes (`not_found`, `sandbox_unavailable`, `list_failed`) are not observable in a test; the test checks the fail-closed behaviour, not the code.
