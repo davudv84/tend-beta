@@ -40,7 +40,8 @@ const run = async (file) => {
 };
 try {
   // Wait a minute between the scripts that share per-minute budgets? Each uses its own agents; the sign-in flood runs last.
-  for (const f of ["setup.mjs", "phase1-policy.mjs", "phase1-approvals.mjs", "phase1-central.mjs", "phase1-gateway.mjs", "phase2-web.mjs"]) await run(f);
+  // xss-ui.mjs and its negative control need Chromium and playwright: without them they report INCONCLUSIVE, which fails this run.
+  for (const f of ["setup.mjs", "phase1-policy.mjs", "phase1-approvals.mjs", "phase1-central.mjs", "phase1-gateway.mjs", "xss-detect-control.mjs", "xss-ui.mjs", "phase2-web.mjs"]) await run(f);
 } finally {
   if (process.env.RT_SERVER_LOG) writeFileSync(process.env.RT_SERVER_LOG, server.output()); // the server's own output, for debugging a run
   await server.stop();
