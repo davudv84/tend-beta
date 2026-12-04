@@ -1285,6 +1285,7 @@ export const en = {
     markReviewed: "Mark reviewed",
     grantTitle: (perm: string, name: string) => `Grant ${perm} to ${name}?`,
     grantBody: (name: string) => `This expands ${name}’s permissions. Agents can’t grant access to themselves — this change happens only because you approve it, and it will be recorded in the activity log.`,
+    grantNeedsAdmin: "Only owners and admins can grant this permission. You can still reject it.",
     grantRuntime: " TEND records the grant; the agent’s own runtime has to apply it, and TEND shows when it confirms.",
     grant: "Grant permission",
     reason: "Reason given by the agent",

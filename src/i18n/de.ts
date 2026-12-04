@@ -1271,6 +1271,7 @@ export const de: Dict = {
     markReviewed: "Als geprüft markieren",
     grantTitle: (perm, name) => `${name} die Berechtigung ${perm} erteilen?`,
     grantBody: (name) => `Damit erweitern Sie die Berechtigungen von ${name}. Agenten können sich selbst keinen Zugriff gewähren – diese Änderung geschieht nur, weil Sie sie genehmigen, und sie wird im Aktivitätsprotokoll festgehalten.`,
+    grantNeedsAdmin: "Nur Inhaber und Administratoren können diese Berechtigung erteilen. Ablehnen können Sie sie weiterhin.",
     grantRuntime: " TEND speichert die Freigabe; die Laufzeitumgebung des Agenten muss sie umsetzen, und TEND zeigt an, sobald sie bestätigt ist.",
     grant: "Berechtigung erteilen",
     reason: "Begründung des Agenten",
