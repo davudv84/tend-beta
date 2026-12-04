@@ -21,6 +21,15 @@ import uuid
 MORE = "… (shortened; bound to all arguments)"  # TEND accepts at most 200 characters of detail
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """The key goes only to TEND_URL: a redirect (even to https) is refused, and fails closed like an unreachable TEND."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.URLError(f"TEND answered with a redirect ({code}); not followed")
+
+
+_open = urllib.request.build_opener(_NoRedirect).open
+
+
 class TendError(Exception):
     def __init__(self, status, code, body=None):
         super().__init__(f"TEND {status} {code}")
@@ -72,7 +81,7 @@ class Gate:
                                      data=None if body is None else json.dumps(body).encode(),
                                      headers={"authorization": f"Bearer {self.key}", "content-type": "application/json", **(headers or {})})
         try:
-            with urllib.request.urlopen(req, timeout=10) as res:
+            with _open(req, timeout=10) as res:
                 return json.loads(res.read() or b"{}")
         except urllib.error.HTTPError as e:
             try:
