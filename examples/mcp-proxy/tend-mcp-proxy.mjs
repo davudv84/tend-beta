@@ -109,6 +109,7 @@ export function startProxy({ command, args, gate, input = process.stdin, output 
     if (!msg || typeof msg !== "object") return send(output, rpcError(null, "not a JSON-RPC message"));
     const id = typeof msg.id === "string" || Number.isSafeInteger(msg.id) ? msg.id : null; // 1e400 would be written back as null
     if (typeof msg.id === "number" && id === null) return send(output, rpcError(null, "this needs an id that is a string or a whole number up to 2^53"));
+    if (typeof msg.method === "string" && /[^\x20-\x7e]/.test(msg.method)) return send(output, rpcError(id, "a method name must be printable ASCII")); // "tools/call​"
     if (msg.method !== "tools/call") {
       // A look-alike (Tools/call, "tools/call ") is refused: a lenient server might run it, and TEND never saw it.
       if (typeof msg.method === "string" && msg.method.trim().toLowerCase() === "tools/call") return send(output, rpcError(id, "the method must be exactly tools/call"));

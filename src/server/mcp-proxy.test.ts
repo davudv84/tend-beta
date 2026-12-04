@@ -258,7 +258,7 @@ test("only what TEND checked reaches the server: no unchecked params, no inexact
     }
     const [ping] = await s.raw('{"jsonrpc":"2.0","id":9007199254740993,"method":"ping"}');
     assert.deepEqual([(ping as { id: unknown }).id, (ping as { error?: { code: number } }).error?.code], [null, -32600], "an unsafe id is refused on any message, not rounded");
-    for (const [id, method] of [[50, "Tools/call"], [51, "tools/call "], [52, " TOOLS/CALL"]] as const) {
+    for (const [id, method] of [[50, "Tools/call"], [51, "tools/call "], [52, " TOOLS/CALL"], [53, "tools/call​"], [54, "tools/call\u0000"], [55, "tools/сall"]] as const) {
       const [r] = await s.raw(JSON.stringify({ jsonrpc: "2.0", id, method, params: { name: "read_file", arguments: {} } }));
       assert.deepEqual([(r as { id: unknown }).id, (r as { error?: { code: number } }).error?.code], [id, -32600], `${method}: ${JSON.stringify(r)}`);
     }
