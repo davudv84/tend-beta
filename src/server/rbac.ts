@@ -17,6 +17,9 @@ const NEEDS: Record<Need, Role> = { view: "viewer", self: "viewer", operate: "op
 export const isRole = (r: unknown): r is Role => typeof r === "string" && (ROLES as readonly string[]).includes(r);
 export const atLeast = (have: Role, want: Role) => RANK[have] >= RANK[want];
 
+/** The needs a role satisfies. */
+export const needsOf = (role: Role): Need[] => (Object.keys(NEEDS) as Need[]).filter((n) => atLeast(role, NEEDS[n]));
+
 /** Throws 403 unless `role` may do `need`. */
 export function authorize(role: Role, need: Need) {
   if (!atLeast(role, NEEDS[need])) throw new HttpError(403, "forbidden_role", `Your role (${role}) cannot do this. Ask a workspace ${NEEDS[need]} or owner.`);

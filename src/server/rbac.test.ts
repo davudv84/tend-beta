@@ -167,6 +167,21 @@ test("RBAC-7 (SF-16) approving a review that grants a permission needs manage; o
   assert.equal(await run("rv_plain", "approved", "operator"), "ok", "a review without a permission is unchanged");
 });
 
+test("RBAC-9 (SF-11) the viewer sent to the client carries the member's role and what it may do; visitors get neither", async () => {
+  const { viewerOf } = await import("./session.ts");
+  const db = await memoryDb();
+  const owner = await founder(db, "owner9@example.com");
+  const v = await invited(db, owner, "viewer9@example.com", "viewer");
+  const o = await invited(db, owner, "op9@example.com", "operator");
+  const view = (s: { cookie: string }) => withRequestContext(() => viewerOf(db, get(s.cookie)));
+  assert.deepEqual([(await view(v)).memberRole, (await view(v)).allowed], ["viewer", ["view", "self"]]);
+  assert.deepEqual((await view(o)).allowed, ["view", "self", "operate"]);
+  assert.deepEqual([(await view(owner)).memberRole, (await view(owner)).allowed], ["owner", ["view", "self", "operate", "manage", "members"]]);
+  const anon = await withRequestContext(() => viewerOf(db, new Request("http://tend.test/api/v1/state", { headers: { host: "tend.test" } })));
+  assert.equal(anon.memberRole, undefined);
+  assert.equal(anon.allowed, undefined);
+});
+
 test("RBAC-8 (SF-17) operator mutations are limited per session; reads are not counted", async () => {
   const { OPERATOR_MUTATIONS_PER_MINUTE } = await import("./http.ts");
   const db = await memoryDb();

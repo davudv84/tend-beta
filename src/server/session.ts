@@ -21,7 +21,7 @@ import { cookie, type Viewer } from "./auth.ts";
 import { spend } from "./limits.ts";
 import { asSystem, bindWorkspace, dbContext } from "./db-context.ts";
 import { securityEvent } from "./security-events.ts";
-import { isRole, type Role } from "./rbac.ts";
+import { isRole, needsOf, type Role } from "./rbac.ts";
 
 export const SESSION_TTL = 12 * 60 * 60 * 1000;
 /** A user stays signed in for a week on the browser they signed in on (the cookie survives a restart); signing out or a reset ends it. */
@@ -217,5 +217,6 @@ export async function viewerOf(q: Q, req: Request): Promise<Viewer> {
     role: s ? "operator" : "visitor", canAct: !!s, public: config.public, operatorAvailable: !!config.adminToken, adminCode: !!config.adminTotp, demo: config.demo,
     workspace: s?.workspace ?? DEFAULT_WORKSPACE, admin: !!s?.admin, accounts: config.accounts, approval: config.approvalRequired, emailVerification: config.emailVerification, ...(s?.email && { account: { email: s.email } }),
     ...(s?.readOnly && { readOnly: true }),
+    ...(s && { memberRole: s.role, allowed: needsOf(s.role) }),
   };
 }
