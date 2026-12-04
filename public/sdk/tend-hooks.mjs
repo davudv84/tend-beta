@@ -69,7 +69,7 @@ const SECRET = [
   // (--set auth.password=X, -eAPI_KEY=X); a flag only at the start of a word, with any prefix (--client-secret X, not my-secret -o).
   // Cost: a value inside a path segment or a URL path (/auth/token=X/, /v1/key=X/) is sent as it is.
   /(?<![\w/\\])([A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASS|PWD)[A-Z0-9_]*=)(?:"[^"$`\\]*"|'[^']*'|[^\s"'$`;|&<>()\\]+)(?![^\s;|&<>()'"])/gi,
-  /((?<![^\s"'=])--?(?:\w+-)*(?:password|passwd|token|secret|api[-_]?key)[= ])(?:"[^"$`\\]*"|'[^']*'|[^\s"'$`;|&<>()\\]+)(?![^\s;|&<>()'"])/gi,
+  /((?<![^\s"'=(])--?(?:\w+-)*(?:password|passwd|token|secret|api[-_]?key)[= ])(?:"[^"$`\\]*"|'[^']*'|[^\s"'$`;|&<>()\\]+)(?![^\s;|&<>()'"])/gi,
   /(authorization:\s*(?:bearer|basic)\s+)[^\s"'$`;|&<>()\\]+(?![^\s;|&<>()'"])/gi, /(\/\/[^/\s:@]+:)[^@\s/$`;|&<>()\\]+(?=@)/g,
 ];
 export function redact(text) {
@@ -100,7 +100,7 @@ export const LIMITS = { command: 3000, path: 1000, url: 1000 };
 const safeId = (s) => String(s ?? "").replace(/[^A-Za-z0-9_.:-]/g, "_").slice(0, 64) || "unknown";
 
 /** The authorization request TEND sees for one tool call. `args` are what policy conditions test (command, path, url, server). */
-export function toRequest(tool, input = {}, cwd = "") {
+export function toRequest(tool, input = {}, cwd = "", platform = process.platform) {
   const kind = kindOf(tool);
   const i = input && typeof input === "object" ? input : {};
   const rel = (p) => (cwd && typeof p === "string" && p.startsWith(cwd + path.sep) ? p.slice(cwd.length + 1) : p);
@@ -123,6 +123,8 @@ export function toRequest(tool, input = {}, cwd = "") {
     // Glob sends its folder (path) and TEND never sees the pattern, so a pattern that leaves that folder is refused: one that starts at /, ~ or
     // a drive, has a .. step, or has a {..}, [..] or (..) group holding . / \ or ~ ({..,a}/x, .{.,}/x, .[.]/x and {/,}etc/x leave it).
     if (tool === "Glob" && typeof i.pattern === "string" && /^([\\/~]|[A-Za-z]:)|(^|[\\/])\.\.([\\/]|$)|\{[^{}]*[./\\~][^{}]*\}|\[[^\]]*[./\\~][^\]]*\]|\([^()]*[./\\~][^()]*\)/.test(i.pattern)) outside = true;
+    // Outside Windows a backslash is an escape, not a separator: a glob library could read .\./x as ../x. On Windows it separates (kept).
+    if (tool === "Glob" && typeof i.pattern === "string" && platform !== "win32" && i.pattern.includes("\\")) outside = true;
   } else if (kind === "web") { const url = whole(i.url ?? i.query ?? "", LIMITS.url); args = { url }; what = url; }
   else if (kind === "mcp") { args = { tool: name }; what = name; }
   const label = { shell: "Run", "file.write": "Change", "file.read": "Read", web: "Open", mcp: "Use", agent: "Use", other: "Use" }[kind];
@@ -285,7 +287,7 @@ export async function runHook(host, input, { out = (s) => process.stdout.write(s
     sweepState(host);
     const { tooLong, hidden, outside, ...request } = toRequest(String(input.tool_name ?? "unknown"), input.tool_input, input.cwd ?? input.workspace_roots?.[0] ?? "");
     if (tooLong) return deny(`TEND blocked this: it is ${tooLong} characters long, more than TEND checks in full. Nothing ran. Split it into shorter steps.`);
-    if (outside) return deny("TEND blocked this: the file pattern leaves the folder being searched (it starts at /, ~ or a drive, or has a .. step), and TEND checks only that folder. Nothing ran. Search from the folder you mean instead.");
+    if (outside) return deny("TEND blocked this: the file pattern leaves the folder being searched (it starts at /, ~ or a drive, has a .. step or a group with . / or ~ in it, or, outside Windows, a backslash), and TEND checks only that folder. Nothing ran. Search from the folder you mean instead.");
     if (hidden) {
       // Show where the problem is: the text around the first ***, wherever it is in the command.
       const text = Object.values(request.args).find((v) => String(v).includes("***")) ?? request.detail, at = Math.max(0, String(text).indexOf("***") - 60);

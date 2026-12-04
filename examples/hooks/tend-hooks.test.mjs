@@ -463,6 +463,13 @@ test("R3-3: a Glob pattern that leaves the searched folder is refused, since TEN
   assert.equal(out.permissionDecision, "deny");
   assert.match(out.permissionDecisionReason, /leaves the folder/);
 });
+test("round 5: on POSIX a backslash in a Glob pattern is refused (an escape there: .\\./x can read as ../x); on Windows it stays a separator", () => {
+  for (const pattern of [".\\./x/*", "src\\*.ts", "*.\\{a,b}", "a\\b"]) assert.equal(toRequest("Glob", { path: "/home/user/project", pattern }, "", "linux").outside, true, pattern);
+  assert.equal(toRequest("Glob", { path: "/Users/me/p", pattern: ".\\./x/*" }, "", "darwin").outside, true, "macOS too");
+  // Windows, as before: backslash separators pass, a ..\ step, a drive or a leading \ is refused.
+  for (const pattern of ["src\\**\\*.ts", "src\\*.ts", "src/**/*.ts", ".\\./x/*"]) assert.equal(toRequest("Glob", { path: "C:\\proj", pattern }, "", "win32").outside, undefined, pattern);
+  for (const pattern of ["..\\x\\*", "src\\..\\..\\x", "C:\\Users\\x\\*", "\\x"]) assert.equal(toRequest("Glob", { path: "C:\\proj", pattern }, "", "win32").outside, true, pattern);
+});
 test("the refusal shows the text around the first ***, even 400 characters into the command", async () => {
   const out = await deny("Bash", { command: `echo ${"a".repeat(400)} && API_KEY=abc123def456 npm test` });
   assert.equal(out.permissionDecision, "deny");
@@ -489,7 +496,7 @@ test("anchored redaction: secrets in commands, flags and URL parameters are stil
 test("anchored redaction still replaces prefixed flags and NAME=value after = . , : or a letter", () => {
   for (const [secret, kept] of [
     ["oauth2 --client-secret hunter2 x", "--client-secret ***"], ["migrate --db-password=hunter2", "--db-password=***"],
-    ["cli --auth-token hunter2", "--auth-token ***"], ["cli --access-token=hunter2", "--access-token=***"],
+    ["cli --auth-token hunter2", "--auth-token ***"], ["cli --access-token=hunter2", "--access-token=***"], ["args=(--password hunter2)", "(--password ***)"],
     ["kubectl create secret generic s --from-literal=DB_PASSWORD=hunter2", "DB_PASSWORD=***"], ["helm install x --set auth.password=hunter2", "password=***"],
     ["docker run --env=API_KEY=hunter2 img", "API_KEY=***"], ["docker run -eAPI_KEY=hunter2 img", "API_KEY=***"],
     ["mount -o username=u,password=hunter2 //srv/share /mnt", "password=***"], ["java -Ddb.password=hunter2 -jar app.jar", "password=***"],
