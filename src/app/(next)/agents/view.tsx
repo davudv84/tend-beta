@@ -15,12 +15,14 @@ import { FirstRun } from "@/ui/first-run";
 import { Page, PageSkeleton } from "@/ui/page";
 import { Card, buttonClass } from "@/ui/primitives";
 import { useRuns } from "@/ui/use-runs";
+import { useExperimental } from "@/ui/experimental-context";
 
 /** Search appears once a list is long enough to need it. */
 const SEARCH_AT = 6;
 
 export default function View() {
   const t = useT();
+  const experimental = useExperimental();
   const g = t.assistants;
   const h = t.home;
   const ready = useStore((s) => s.ready);
@@ -77,7 +79,7 @@ export default function View() {
       </Card>
 
       {canAct && sample > 0 && (
-        <p className="mt-8 text-caption text-faint">{h.sampleNote(sample)} <Link href="/labs" className="text-primary underline-offset-4 hover:underline">{h.sampleLink}</Link></p>
+        <p className="mt-8 text-caption text-faint">{h.sampleNote(sample)}{experimental && <> <Link href="/labs" className="text-primary underline-offset-4 hover:underline">{h.sampleLink}</Link></>}</p>
       )}
     </Page>
   );

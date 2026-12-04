@@ -17,6 +17,7 @@ import { useStore } from "@/lib/store";
 import type { Agent } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { AgentFigure } from "@/sanctuary/figure";
+import { useExperimental } from "@/ui/experimental-context";
 
 export type StateCode = keyof Dict["state"]["describe"];
 
@@ -56,6 +57,7 @@ export function AgentCallout({ agent, where, state, onClose, className, style, i
   inline?: boolean;
 }) {
   const t = useT();
+  const experimental = useExperimental();
   const c = t.callout;
   const checkIns = useStore((s) => s.checkIns);
   const requests = useStore((s) => s.requests);
@@ -191,8 +193,8 @@ export function AgentCallout({ agent, where, state, onClose, className, style, i
           </Gated>
         </div>
         <nav className="grid text-small text-muted-foreground">
-          <CalloutLink href={`/reflections?agent=${agent.id}`}>{c.viewNotes}</CalloutLink>
-          <CalloutLink href={pending[0] && "responses" in pending[0] ? `/check-ins/${pending[0].id}` : "/oversight"} disabled={!pending.length}>
+          {experimental && <CalloutLink href={`/reflections?agent=${agent.id}`}>{c.viewNotes}</CalloutLink>}
+          <CalloutLink href={experimental && pending[0] && "responses" in pending[0] ? `/check-ins/${pending[0].id}` : "/oversight"} disabled={!pending.length}>
             {pending.length ? c.reviewConcerns : c.noConcerns}
           </CalloutLink>
           <CalloutLink href={`/agents/${agent.id}`}>{c.viewHistory}</CalloutLink>

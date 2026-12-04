@@ -1,6 +1,7 @@
 // Experimental surfaces are demo-only: a customer deployment (TEND_DEMO=0) cannot reach them. src/lib/experimental.ts.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 import { experimentalEnabled } from "./experimental.ts";
 
@@ -33,4 +34,34 @@ test("every experimental route's layout answers 404 when they are off, and no cu
     assert.doesNotMatch(readFileSync(f, "utf8"), /href="\/(sanctuary|labs|reflections|research|prototype|check-ins)/, f);
   }
   assert.doesNotMatch(readFileSync("next.config.ts", "utf8"), /destination: "\/sanctuary"/);
+});
+
+// Every link into a gated page, anywhere in src/ outside the gated routes, must sit behind useExperimental() (src/ui/experimental-context.tsx,
+// set by the (next) layout from the server's environment), so a customer screen never links to a 404. Components used only inside the gated
+// routes are listed with the reason.
+const GATED_ONLY = new Set(["src/components/place-panels.tsx", "src/components/landing.tsx", "src/ui/labs-back.tsx"]);
+const LINK = /["'`]\/(sanctuary|labs|reflections|research|prototype|check-ins)(?=[/?"'`#])|eventHref\(/;
+const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
+
+test("a customer screen links to a gated page only while the gate is open", () => {
+  const files = walk("src").map((f) => f.split(path.sep).join("/")).filter((f) => /\.tsx$/.test(f) && !/^src\/app\/(\(next\)\/(sanctuary|labs|reflections|research|check-ins)|prototype)\//.test(f) && !GATED_ONLY.has(f));
+  const found: string[] = [];
+  for (const f of files) {
+    const lines = readFileSync(f, "utf8").split("\n");
+    lines.forEach((l, i) => {
+      if (!LINK.test(l) || /^\s*(\/\/|\*|\/\*)/.test(l)) return;
+      found.push(f);
+      assert.match(lines.slice(Math.max(0, i - 3), i + 1).join("\n"), /\bexperimental\b/, `${f}:${i + 1} links to a gated page without checking useExperimental()`);
+      assert.match(lines.join("\n"), /useExperimental\(\)/, `${f} must call useExperimental()`);
+    });
+  }
+  assert.ok(found.length >= 8, `expected the known customer-screen links to be found, got ${found.length}`);
+  // The components listed as gated-only really are imported only from gated routes.
+  for (const g of GATED_ONLY) {
+    const mod = g.replace(/^src\//, "@/").replace(/\.tsx$/, "");
+    for (const f of walk("src").map((x) => x.split(path.sep).join("/")).filter((x) => /\.tsx?$/.test(x))) {
+      if (!readFileSync(f, "utf8").includes(`"${mod}"`)) continue;
+      assert.ok(GATED_ONLY.has(f) || /^src\/app\/(\(next\)\/(sanctuary|labs|reflections|research|check-ins)|prototype)\//.test(f), `${g} is imported by ${f}, outside the gated routes`);
+    }
+  }
 });

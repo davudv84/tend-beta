@@ -1,7 +1,7 @@
 // Invented data for the clickable screens on the homepage and the product pages (components/marketing/panels). Four agents, the tools
 // they use, the rules that decide them and a short activity log. Nothing here is sent anywhere. Words come from the dictionary
 // (front.kit); this file holds only names, ids, times and the decision logic, which mirrors the app's: a choice per tool, anything not
-// listed is blocked, and paying always asks first.
+// listed is refused, and TEND's built-in payment tool (pay_invoice) always asks first; a customer's own tools follow their rules.
 import type { IntegrationId } from "@/lib/integrations-catalog";
 
 /** The product pages, in the menu's order (/product/<slug>). */
@@ -19,7 +19,7 @@ export type RuledTool = (typeof RULED)[number];
 export const CALLS: ToolId[] = ["read_ticket", "send_email", "pay_invoice", "delete_record", "shell", "database"];
 
 export const ACTION: Record<ToolId, string> = { read_ticket: "read", send_email: "send", pay_invoice: "pay", delete_record: "delete", shell: "run", database: "query" };
-/** Paying can never be set to Allow: the server refuses to let a spending tool run without approval. */
+/** TEND's built-in payment tool cannot be set to Allow: the server treats Allow as Ask for it (src/server/policy.ts NEVER_AUTOMATIC). Other tools follow their rules. */
 export const SPEND: ToolId[] = ["pay_invoice"];
 export const DEFAULT_RULES: Record<RuledTool, Choice> = { read_ticket: "allow", send_email: "ask", pay_invoice: "ask", delete_record: "never", shell: "ask" };
 export const CHOICES: Choice[] = ["allow", "ask", "never"];

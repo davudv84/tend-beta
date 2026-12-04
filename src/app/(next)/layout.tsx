@@ -4,6 +4,8 @@ import { cookies } from "next/headers";
 import { PREFS_COOKIE, prefsFromCookie } from "@/ui/prefs";
 import { UiPrefsProvider } from "@/ui/prefs-context";
 import { UiShell } from "@/ui/shell";
+import { ExperimentalProvider } from "@/ui/experimental-context";
+import { experimentalEnabled } from "@/lib/experimental";
 
 /**
  * The redesigned screens share one shell. Everything not yet redesigned stays in the original (app) layout.
@@ -14,7 +16,9 @@ export default async function Layout({ children }: { children: React.ReactNode }
   const initial = prefsFromCookie((await cookies()).get(PREFS_COOKIE)?.value);
   return (
     <UiPrefsProvider initial={initial}>
-      <UiShell>{children}</UiShell>
+      <ExperimentalProvider value={experimentalEnabled()}>
+        <UiShell>{children}</UiShell>
+      </ExperimentalProvider>
     </UiPrefsProvider>
   );
 }

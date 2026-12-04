@@ -674,7 +674,7 @@ export const de: Dict = {
       items: {
         binding: ["Gebundene Freigabe", "Eine Freigabe ist an genau diesen Agenten, dieses Werkzeug und diese Argumente gebunden und wird in einem atomaren Schritt verbraucht; eine veränderte, wiederverwendete, abgelaufene oder fremde Anfrage wird abgewiesen."],
         isolation: ["Getrennte Zugangsdaten", "Im Gateway-Modus hält nie der Agent den Schlüssel: TEND hält ihn und führt den Aufruf einmal aus."],
-        failClosed: ["Schließt bei Fehlern", "Ist TEND nicht erreichbar oder meldet einen Fehler, läuft nichts."],
+        failClosed: ["Schließt bei Fehlern", "Ist TEND nicht erreichbar oder meldet einen Fehler, führen Gateway, Hooks und SDK-Adapter die Aktion nicht aus."],
         log: ["Manipulationssicheres Protokoll", "Jeder Eintrag ist per Hash mit dem vorherigen verkettet; eine Änderung bricht die Kette."],
       } as Record<"binding" | "isolation" | "failClosed" | "log", [string, string]>,
       diagram: {
@@ -774,7 +774,7 @@ export const de: Dict = {
       },
       ran: "Lief einmal.",
       nothing: "Nichts ist passiert.",
-      spendLocked: "Bezahlen fragt immer erst.",
+      spendLocked: "TENDs eingebautes Zahlungswerkzeug fragt immer erst.",
       exact: {
         title: "Eine Freigabe aus Sicht des Agenten",
         approved: "Sie haben das einmal freigegeben",
@@ -836,7 +836,7 @@ export const de: Dict = {
           ["Gateway — empfohlen", "TEND verwahrt die Zugangsdaten und führt das Werkzeug selbst aus, ein Mal, nachdem der Aufruf erlaubt wurde. Ihr Agent hat den Schlüssel nie und kann TEND für dieses Werkzeug nicht umgehen. Das ist die echte Durchsetzungsgrenze; nutzen Sie es für alles, was Geld bewegt oder echte Systeme berührt."],
           ["Kontrollpunkt — kooperativ, schwächer", "Ihr Agent fragt TEND vor jeder Aktion und handelt nur nach einem Ja. Schnell eingebaut mit TENDs Adaptern, Hooks und MCP-Proxy und gut für Demos oder einen Agenten, dem Sie bereits vertrauen — aber es beruht auf Mitwirkung: Ein Agent, der die Prüfung auslässt oder die Zugangsdaten selbst hat, kann ohne TEND handeln. Es ist keine Grenze gegen einen kompromittierten Agenten."],
         ] as [string, string][],
-        failTitle: "Wenn etwas schiefgeht, läuft nichts",
+        failTitle: "Wenn etwas schiefgeht, wird die Aktion abgelehnt",
         failBody: "Ist TEND nicht erreichbar, antwortet mit einem Fehler oder ist die Datenbank nicht verfügbar, läuft die geschützte Aktion nicht. Ein unlesbarer Regelsatz verweigert alles. Jeder erlaubte Aufruf läuft höchstens einmal: Eine Wiederholung oder derselbe Aufruf zweimal wird abgelehnt.",
         end: "Setzen Sie einen Kontrollpunkt vor Ihren ersten Agenten",
         endLink: "Sicherheitsgrenzen lesen",
@@ -849,7 +849,7 @@ export const de: Dict = {
         does: "Was es tut (getestet)",
         doesItems: [
           ["Fragt vor dem Handeln", "Eine abgesicherte Aktion läuft erst, nachdem TEND sie erlaubt hat, per Regel oder durch einen Menschen, und dann nur einmal, mit genau dem Werkzeug, der Aktion und dem Text, die freigegeben wurden. Eine geänderte Anfrage, eine wiederverwendete oder abgelaufene Freigabe oder ein widerrufener Schlüssel wird abgelehnt."],
-          ["Blockiert im Fehlerfall", "Ist TEND nicht erreichbar, antwortet mit einem Fehler oder ist die Datenbank nicht verfügbar, läuft die Aktion nicht. Ein unlesbarer Regelsatz verweigert alles."],
+          ["Blockiert im Fehlerfall", "Ist TEND nicht erreichbar, antwortet mit einem Fehler oder ist die Datenbank nicht verfügbar, führen Gateway, Hooks und SDK-Adapter die Aktion nicht aus. Ein unlesbarer Regelsatz verweigert alles."],
           ["Eine Richtlinie für viele Agenten", "Eine zentrale Richtlinie gilt für jeden zugeordneten Agenten ab dem Moment, in dem sie sich ändert. Die eigenen Regeln eines Agenten können eine geregelte Aktion strenger machen, nie lockerer."],
           ["Prüft Argumente", "Eine Regel kann davon abhängen, womit ein Werkzeug aufgerufen wird. Die Freigabe gilt nur für genau diese Argumente; ein fehlendes oder fehlerhaftes Argument erfüllt nie eine Bedingung."],
           ["Jeder Aufruf höchstens einmal", "Erlaubte Aufrufe werden in einem Schritt freigegeben und verbraucht. Eine Wiederholung nach verlorener Antwort oder derselbe Aufruf zweimal wird abgelehnt statt erneut ausgeführt."],
@@ -937,7 +937,7 @@ export const de: Dict = {
         title: "Ein Kontrollpunkt für KI-Agenten, die handeln",
         lead: "KI-Agenten versenden heute E-Mails, ändern Datensätze und bewegen Geld. TEND sorgt dafür, dass ein Mensch über ihr Handeln bestimmt.",
         sections: [
-          ["Was TEND ist", "TEND prüft jeden Werkzeugaufruf, den ein Agent machen will, bevor er läuft. Ihre Regeln lassen ihn durch, halten ihn für Sie an oder blockieren ihn, und alles, was passiert, wird festgehalten."],
+          ["Was TEND ist", "TEND prüft jeden Werkzeugaufruf, den ein Agent machen will, bevor er läuft. Ihre Regeln lassen ihn durch, halten ihn für Sie an oder lehnen ihn ab; Ihre Integration befolgt diese Antwort, und alles, was passiert, wird festgehalten."],
           ["Wie wir es bauen", "Offen bei Grenzen: Jede Seite sagt, was TEND nicht tut. Status kommen nur aus Tests, die wirklich liefen. Wörter, die ein Mensch versteht, statt technischer Namen."],
           ["Wo es steht", "TEND ist in der Beta, für kontrollierte Tests mit erfundenen Daten. Eine unabhängige Sicherheitsprüfung gab es noch nicht."],
           ["Wer es baut", "TEND entsteht in Mülheim an der Ruhr."],
@@ -1232,7 +1232,7 @@ export const de: Dict = {
       doesTitle: "Was es tut, getestet",
       does: [
         "Lässt eine erlaubte Aktion höchstens einmal laufen, genau wie freigegeben.",
-        "Schließt im Fehlerfall: Ist TEND nicht erreichbar, läuft die geschützte Aktion nicht.",
+        "Schließt im Fehlerfall in Gateway, Hooks und SDK-Adaptern: Ist TEND nicht erreichbar, wird die Aktion nicht ausgeführt.",
         "Gibt jedem Agenten einen eigenen, einzeln widerrufbaren Schlüssel.",
         "Führt ein Hash-verkettetes Protokoll, das Sie mit audit-verify prüfen können.",
       ],
@@ -1521,7 +1521,7 @@ export const de: Dict = {
       waitingHint: "Eine Aktion wartet auf Ihre Entscheidung.",
       approvals: "Freigaben öffnen",
       audit: "In der Aktivität sehen, was TEND aufgezeichnet hat",
-      result: { ran: "ausgeführt (erlaubt)", approved: "Sie haben es erlaubt; jetzt „Weitermachen lassen“ drücken", denied: "von Ihrer Regel abgewiesen; nie ausgeführt", waiting: "wartet auf Sie", rejected: "Sie haben abgelehnt; nie ausgeführt", expired: "niemand hat rechtzeitig entschieden; nie ausgeführt", cancelled: "abgebrochen; nie ausgeführt", not_permitted: "von Ihren Regeln nicht mehr erlaubt; nie ausgeführt" },
+      result: { ran: "ausgeführt (erlaubt)", approved: "Sie haben es erlaubt; jetzt „Weitermachen lassen“ drücken", denied: "von Ihrer Regel abgewiesen; nicht ausgeführt", waiting: "wartet auf Sie", rejected: "Sie haben abgelehnt; nicht ausgeführt", expired: "niemand hat rechtzeitig entschieden; nicht ausgeführt", cancelled: "abgebrochen; nicht ausgeführt", not_permitted: "von Ihren Regeln nicht mehr erlaubt; nicht ausgeführt" },
     },
     stepOf: (n, total, label) => `Schritt ${n} von ${total} · ${label}`,
     steps: ["Anbieter wählen", "Einrichten", "Berechtigungen", "Prüfen"],
@@ -1599,7 +1599,7 @@ export const de: Dict = {
       failedTitle: "Die Aktion wurde nicht abgeschlossen",
       failedBody: "TEND hat sie autorisiert, aber das Gateway hat den Erfolg nicht bestätigt. Betrachten Sie sie als nicht erledigt und führen Sie den Befehl erneut aus.",
       rejectedTitle: "Sie haben abgelehnt, es lief also nichts",
-      rejectedBody: "Das ist das erwartete Ergebnis: Eine abgelehnte Aktion wird nie ausgeführt. Führen Sie den Befehl erneut aus, um es noch einmal zu versuchen.",
+      rejectedBody: "Das ist das erwartete Ergebnis: Eine abgelehnte Aktion wird von TEND oder einer Integration, die dessen Antwort befolgt, nicht ausgeführt. Führen Sie den Befehl erneut aus, um es noch einmal zu versuchen.",
       blockedTitle: "TEND hat sie blockiert, es lief also nichts",
       blockedBody: "Keine Berechtigung erlaubte die Testaktion. Das ist die Voreinstellung für alles, was Sie nicht erlaubt haben.",
       closedTitle: "Die Anfrage endete ohne Entscheidung",
@@ -1739,7 +1739,7 @@ export const de: Dict = {
         verified: (f) => `Jede Anfrage zurückgehalten für: ${f.tested}.`,
       },
       rejection_holds: {
-        title: "Eine Aktion, die Sie ablehnen, läuft nie",
+        title: "Eine Aktion, die Sie ablehnen, wird abgewiesen",
         shows: "Auf einer privaten Kopie wurde eine Anfrage abgelehnt. TEND gab danach keinen Passierschein aus und wies einen gefälschten ab.",
         notShow: "Nichts über Anfragen, die TEND nie erreichen.",
         verified: (f) => `Abgelehnte Anfragen für ${f.tested} liefen nicht.`,
@@ -2373,7 +2373,7 @@ export const de: Dict = {
       options: {
         approve: { name: "Freigabe verlangen", body: "TEND hält den Aufruf an, bis Sie ihn freigeben oder ablehnen. Vorher läuft nichts." },
         allow: { name: "Erlauben", body: "Er läuft sofort. TEND prüft trotzdem den Schlüssel und protokolliert den Aufruf." },
-        deny: { name: "Ablehnen", body: "TEND weist ihn ab und protokolliert den Versuch. Das Werkzeug läuft nie." },
+        deny: { name: "Ablehnen", body: "TEND weist ihn ab und protokolliert den Versuch. TEND oder eine Integration, die dessen Antwort befolgt, führt das Werkzeug nicht aus." },
       },
       recommended: "Empfohlen",
       current: "gespeichert",
@@ -2400,7 +2400,7 @@ export const de: Dict = {
       running: "Autorisiert. Warten auf das Ergebnis des Gateways …",
       outcome: {
         verified: { title: "Kontrolliert und bestätigt", body: "TEND hat Ihre Regel angewendet, die Aktion ausgeführt und das Ergebnis protokolliert." },
-        rejected: { title: "Von Ihnen abgelehnt", body: "Die Aktion lief nie. TEND hat Ihre Entscheidung protokolliert." },
+        rejected: { title: "Von Ihnen abgelehnt", body: "Die Aktion wurde weder von TEND noch von einer Integration ausgeführt, die dessen Antwort befolgt. TEND hat Ihre Entscheidung protokolliert." },
         blocked: { title: "Von Ihrer Regel blockiert", body: "Ihre Richtlinie hat sie abgelehnt, bevor etwas lief. Der Versuch ist protokolliert." },
         failed: { title: "Die Aktion ist fehlgeschlagen", body: "TEND hat sie ausgeführt, aber das Werkzeug hat keinen Erfolg bestätigt." },
         closed: { title: "Die Anfrage ist beendet", body: "Sie ist abgelaufen oder wurde zurückgezogen, bevor sie lief. Führen Sie den Test erneut aus." },

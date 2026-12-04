@@ -685,7 +685,7 @@ export const en = {
       items: {
         binding: ["Approval binding", "An approval is bound to the exact agent, tool and arguments and spent in one atomic step, so a changed, reused, expired or other-agent request is refused."],
         isolation: ["Credential isolation", "In gateway mode the agent never holds the key: TEND does, and runs the call once."],
-        failClosed: ["Fails closed", "If TEND is unreachable or errors, nothing runs."],
+        failClosed: ["Fails closed", "If TEND is unreachable or errors, the gateway, the hooks and SDK adapters refuse to run the action."],
         log: ["Tamper-evident log", "Every entry is hash-chained to the one before, so an edit breaks the chain."],
       } as Record<"binding" | "isolation" | "failClosed" | "log", [string, string]>,
       diagram: {
@@ -785,7 +785,7 @@ export const en = {
       },
       ran: "Ran once.",
       nothing: "Nothing happened.",
-      spendLocked: "Paying always asks first.",
+      spendLocked: "TEND’s built-in payment tool always asks first.",
       exact: {
         title: "The agent's side of one approval",
         approved: "You approved this once",
@@ -849,7 +849,7 @@ export const en = {
           ["Gateway — recommended", "TEND holds the credential and runs the tool itself, once, after the call is allowed. Your agent never holds the key, so it cannot go around TEND for that tool. This is the real enforcement boundary; use it for anything that moves money or touches real systems."],
           ["Checkpoint — cooperative, weaker", "Your agent asks TEND before each action and acts only on a yes. Quick to add with TEND’s adapters, hooks and MCP proxy, and good for demos or an agent you already trust — but it is cooperative: an agent that skips the check, or holds the credentials itself, can act without TEND. It is not a boundary against a compromised agent."],
         ] as [string, string][],
-        failTitle: "If anything goes wrong, nothing runs",
+        failTitle: "If anything goes wrong, the action is refused",
         failBody: "If TEND can’t be reached, answers with an error or its database is unavailable, the protected action does not run. An unreadable rule set denies everything. Each allowed call runs at most once: a retry, or the same call delivered twice, is refused.",
         end: "Put a checkpoint in front of your first agent",
         endLink: "Read the security limitations",
@@ -862,7 +862,7 @@ export const en = {
         does: "What it does (tested)",
         doesItems: [
           ["Asks before acting", "A wrapped action runs only after TEND allowed it, by a rule or by a person, and then only once, with exactly the tool, action and text that were approved. A changed request, a reused or expired approval, or a revoked key is refused."],
-          ["Fails closed", "If TEND can’t be reached, answers with an error or its database is unavailable, the action does not run. An unreadable rule set denies everything."],
+          ["Fails closed", "If TEND can’t be reached, answers with an error or its database is unavailable, the gateway, the hooks and SDK adapters do not run the action. An unreadable rule set denies everything."],
           ["One policy for many agents", "A central policy applies to every agent assigned to it from the moment it changes. An agent’s own rules can make a governed action stricter, never looser."],
           ["Looks at arguments", "A rule can depend on what a tool is called with. The approval is bound to those exact arguments; a missing or malformed argument never satisfies a condition."],
           ["Runs each call at most once", "Allowed calls are authorized and spent in one step. A retry after a lost answer, or the same call delivered twice, is refused rather than run again."],
@@ -950,7 +950,7 @@ export const en = {
         title: "A checkpoint for AI agents that act",
         lead: "AI agents now send mail, change records and move money. TEND makes sure a person stays in charge of what they do.",
         sections: [
-          ["What TEND is", "TEND checks each tool call an agent wants to make before it runs. Your rules let it through, hold it for you, or block it, and everything that happens is kept on record."],
+          ["What TEND is", "TEND checks each tool call an agent wants to make before it runs. Your rules let it through, hold it for you, or refuse it; your integration acts on that answer, and everything that happens is kept on record."],
           ["How we build it", "Plain about limits: every page says what TEND does not do. Statuses come only from tests that really ran. Words a person understands instead of technical names."],
           ["Where it stands", "TEND is in beta, for controlled testing with fictional data. It has not had an independent security review yet."],
           ["Who builds it", "TEND is built in Mülheim an der Ruhr, Germany."],
@@ -1246,7 +1246,7 @@ export const en = {
       doesTitle: "What it does, tested",
       does: [
         "Lets an allowed action run at most once, exactly as it was approved.",
-        "Fails closed: if TEND can't be reached, the protected action doesn't run.",
+        "Fails closed in the gateway, the hooks and the SDK adapters: if TEND can't be reached, the action isn't run.",
         "Gives each agent its own key, revocable on its own.",
         "Keeps a hash-chained log you can check with audit-verify.",
       ],
@@ -1535,7 +1535,7 @@ export const en = {
       waitingHint: "One action is waiting for your decision.",
       approvals: "Open Approvals",
       audit: "See what TEND recorded in Activity",
-      result: { ran: "ran (allowed)", approved: "you allowed it; press “Let it continue”", denied: "refused by your rule; never ran", waiting: "waiting for you", rejected: "you said no; never ran", expired: "nobody decided in time; never ran", cancelled: "cancelled; never ran", not_permitted: "no longer allowed by your rules; never ran" },
+      result: { ran: "ran (allowed)", approved: "you allowed it; press “Let it continue”", denied: "refused by your rule; not run", waiting: "waiting for you", rejected: "you said no; not run", expired: "nobody decided in time; not run", cancelled: "cancelled; not run", not_permitted: "no longer allowed by your rules; not run" },
     },
     stepOf: (n: number, total: number, label: string) => `Step ${n} of ${total} · ${label}`,
     steps: ["Choose provider", "Configure", "Permissions", "Verify"],
@@ -1613,7 +1613,7 @@ export const en = {
       failedTitle: "The action did not complete",
       failedBody: "TEND authorized it but the gateway did not confirm success. Treat it as not done and run the command again.",
       rejectedTitle: "You rejected it, so nothing ran",
-      rejectedBody: "This is the expected outcome: a rejected action is never executed. Run the command again to try once more.",
+      rejectedBody: "This is the expected outcome: a rejected action is not executed by TEND or by an integration that honours its answer. Run the command again to try once more.",
       blockedTitle: "TEND blocked it, so nothing ran",
       blockedBody: "No permission allowed the test action. That is the default for anything you haven’t allowed.",
       closedTitle: "The request ended without a decision",
@@ -1753,7 +1753,7 @@ export const en = {
         verified: (f: Facts) => `Held every request for: ${f.tested}.`,
       },
       rejection_holds: {
-        title: "An action you reject never runs",
+        title: "An action you reject is refused",
         shows: "On a private copy, a request was rejected. TEND then refused to hand out a pass and refused a forged one.",
         notShow: "Anything about requests that never reach TEND.",
         verified: (f: Facts) => `Rejected requests for ${f.tested} did not run.`,
@@ -2389,7 +2389,7 @@ export const en = {
       options: {
         approve: { name: "Require approval", body: "TEND holds the call until you approve or reject it. Nothing runs before you decide." },
         allow: { name: "Allow", body: "It runs at once. TEND still checks the key and records the call." },
-        deny: { name: "Deny", body: "TEND refuses it and records the attempt. The tool never runs." },
+        deny: { name: "Deny", body: "TEND refuses it and records the attempt. TEND, or an integration that honours its answer, does not run the tool." },
       },
       recommended: "Recommended",
       current: "saved",
@@ -2416,7 +2416,7 @@ export const en = {
       running: "Authorized. Waiting for the gateway’s result…",
       outcome: {
         verified: { title: "Controlled and verified", body: "TEND applied your rule, ran the action and recorded the result." },
-        rejected: { title: "Rejected by you", body: "The action never ran. TEND recorded your decision." },
+        rejected: { title: "Rejected by you", body: "The action was not run by TEND or by an integration that honours its answer. TEND recorded your decision." },
         blocked: { title: "Blocked by your rule", body: "Your policy refused it before anything ran. The attempt is recorded." },
         failed: { title: "The action failed", body: "TEND ran it, but the tool didn’t confirm success." },
         closed: { title: "The request ended", body: "It expired or was withdrawn before it ran. Run the test again." },
