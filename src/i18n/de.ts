@@ -2109,7 +2109,12 @@ export const de: Dict = {
     recentTitle: "Letzte Anmeldeaktivität", recentSub: "Vom Server aufgezeichnet, neueste zuerst. Es enthält nie das eingegebene Token oder ein Sitzungsgeheimnis.", noRecent: "Noch nichts aufgezeichnet.",
     authEvents: { "signin.succeeded": "Angemeldet", "signin.failed": "Fehlgeschlagene Anmeldung", "signin.blocked": "Zu viele Fehlversuche: diese Adresse wurde eine Minute lang abgewiesen", "session.signed_out": "Abgemeldet", "session.revoked_all": "Überall abgemeldet", "session.rejected": "Eine widerrufene oder abgelaufene Sitzung wurde erneut verwendet", "log.suppressed": "Mehr Fehlversuche, als sich einzeln auflisten lassen", "agentkey.rejected": "Eine Anfrage nutzte einen unbekannten oder widerrufenen Agenten-Schlüssel" },
     authReasons: { invalid_token: "falsches Token", malformed: "kein Token gesendet", operator_disabled: "Operator-Zugang nicht eingerichtet", too_many_failures: "zu viele Fehlversuche", revoked: "wurde abgemeldet", expired: "war abgelaufen", admin_token_changed: "Admin-Token wurde geändert", wrong_secret: "falsches Sitzungsgeheimnis", missing_key: "kein Schlüssel gesendet", invalid_key: "unbekannter oder widerrufener Schlüssel" },
-    accountSub: "Darstellung, Sprache, Anmeldung in zwei Schritten und Abmelden. Mitglieder des Arbeitsbereichs und ihre Rollen werden über die API verwaltet (/api/v1/members).",
+    accountSub: "Darstellung, Sprache, Anmeldung in zwei Schritten und Abmelden.",
+    members: {
+      title: "Mitglieder", sub: "Die Personen in diesem Arbeitsbereich und ihre Rollen. Der Server prüft jede Änderung; niemand kann eine höhere Rolle vergeben als die eigene.",
+      invited: "eingeladen", invite: "Einladen", revoke: "Einladung zurückziehen", remove: "Entfernen", email: "E-Mail-Adresse", role: "Rolle",
+      roleOf: (email: string) => `Rolle von ${email}`, roles: { viewer: "Betrachter", operator: "Betreiber", admin: "Admin", owner: "Inhaber" },
+    },
     twoStep: {
       title: "Anmeldung in zwei Schritten", sub: "Nach Ihrem Passwort fragt TEND zusätzlich nach einem Code aus einer Authenticator-App (zum Beispiel 1Password, Google Authenticator oder Authy).",
       on: "An", off: "Aus", left: (n: number) => `Noch ${n} Wiederherstellungscodes.`, start: "Einrichten", enable: "Einschalten", disable: "Ausschalten", cancel: "Abbrechen",

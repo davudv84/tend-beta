@@ -23,7 +23,7 @@ const GATES: [string, string][] = [
   ["src/components/authorizations.tsx", "operate"], ["src/components/review.tsx", "operate"], ["src/components/agent-callout.tsx", "operate"],
   ["src/app/(next)/oversight/view.tsx", "operate"], ["src/app/(next)/agents/[id]/view.tsx", "operate"],
   ["src/components/connected-agents.tsx", "manage"], ["src/components/tool-permissions.tsx", "manage"], ["src/app/(next)/connect/view.tsx", "manage"],
-  ["src/app/(next)/agents/view.tsx", "manage"], ["src/app/(next)/integrations/view.tsx", "manage"],
+  ["src/app/(next)/agents/view.tsx", "manage"], ["src/components/members.tsx", "members"], ["src/app/(next)/integrations/view.tsx", "manage"],
 ];
 test("every gated control reads the role through useCan with the right need", () => {
   for (const [f, need] of GATES) assert.match(readFileSync(f, "utf8"), new RegExp(`useCan\\("${need}"\\)`), `${f} must gate on ${need}`);

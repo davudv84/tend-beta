@@ -2123,7 +2123,12 @@ export const en = {
     recentTitle: "Recent sign-in activity", recentSub: "Recorded by the server, newest first. It never contains the token that was typed or a session secret.", noRecent: "Nothing recorded yet.",
     authEvents: { "signin.succeeded": "Signed in", "signin.failed": "Failed sign-in", "signin.blocked": "Too many failed attempts: that address was refused for a minute", "session.signed_out": "Signed out", "session.revoked_all": "Signed out everywhere", "session.rejected": "A revoked or expired session was used again", "log.suppressed": "More failures than can be listed one by one", "agentkey.rejected": "A request used an unknown or revoked agent key" } as Record<string, string>,
     authReasons: { invalid_token: "wrong token", malformed: "no token sent", operator_disabled: "operator access not configured", too_many_failures: "too many failures", revoked: "was signed out", expired: "had expired", admin_token_changed: "admin token was changed", wrong_secret: "wrong session secret", missing_key: "no key sent", invalid_key: "unknown or revoked key" } as Record<string, string>,
-    accountSub: "Appearance, language, two-step sign-in and sign-out. Workspace members and their roles are managed through the API (/api/v1/members).",
+    accountSub: "Appearance, language, two-step sign-in and sign-out.",
+    members: {
+      title: "Members", sub: "People in this workspace and their roles. The server checks every change; nobody can give a role above their own.",
+      invited: "invited", invite: "Invite", revoke: "Revoke invitation", remove: "Remove", email: "E-mail address", role: "Role",
+      roleOf: (email: string) => `Role of ${email}`, roles: { viewer: "Viewer", operator: "Operator", admin: "Admin", owner: "Owner" },
+    },
     twoStep: {
       title: "Two-step sign-in", sub: "After your password, TEND also asks for a code from an authenticator app (for example 1Password, Google Authenticator or Authy).",
       on: "On", off: "Off", left: (n: number) => `${n} recovery codes left.`, start: "Set up", enable: "Turn on", disable: "Turn off", cancel: "Cancel",
