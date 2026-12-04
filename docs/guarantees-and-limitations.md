@@ -48,6 +48,7 @@ True only if the condition holds. Where TEND cannot check the condition, it says
 - No independent penetration test or security review. Reviews so far are internal and AI-assisted (`SECURITY-VERIFICATION.md`, `docs/security-review-2026-11.md`).
 - No compliance guarantee (GDPR, HIPAA, PCI or other). The legal pages are incomplete: see `TODO(founder)` in `docs/incident-response.md` and the imprint, privacy and terms pages.
 - The audit chain is not anchored outside TEND automatically (`docs/audit.md`, "Not implemented").
+- The MCP proxy gates `tools/call` only; `resources/read` and other non-tool methods pass through unchecked (after the SF-02 fix is integrated: a known design limit, `docs/integrations.md`).
 - No universal enforcement: TEND cannot stop an integration or agent that does not ask it.
 - No single sign-on; roles are managed through the API (a screen is coming).
 - No detection of prompt injection, poisoned tool descriptions or leaked data; no rules over sequences of calls.
