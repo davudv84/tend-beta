@@ -257,8 +257,15 @@ test("only what TEND checked reaches the server: no unchecked params, no inexact
       assert.deepEqual([(r as { id: unknown }).id, /needs an id/.test((r as { error?: { message: string } }).error?.message ?? "")], [null, true], `id ${id}: ${JSON.stringify(r)}`);
     }
     const [ping] = await s.raw('{"jsonrpc":"2.0","id":9007199254740993,"method":"ping"}');
+    // The host answering a request of the server's own (sampling, roots) has no method, and must still reach the server.
+    await s.raw('{"jsonrpc":"2.0","id":"srv-1","result":{"roots":[]}}', 0);
+    for (const until = Date.now() + 3_000; !s.received().includes('{"jsonrpc":"2.0","id":"srv-1","result":{"roots":[]}}'); await new Promise((x) => setTimeout(x, 10))) assert.ok(Date.now() < until, "a response from the host reached the server");
+    for (const [id, method] of [[70, 5], [71, ["tools/call"]], [72, { m: "tools/call" }], [73, null]] as const) {
+      const [r] = await s.raw(JSON.stringify({ jsonrpc: "2.0", id, method, params: { name: "read_file", arguments: {} } }));
+      assert.deepEqual([(r as { id: unknown }).id, (r as { error?: { code: number } }).error?.code], [id, -32600], `method ${JSON.stringify(method)}: ${JSON.stringify(r)}`);
+    }
     assert.deepEqual([(ping as { id: unknown }).id, (ping as { error?: { code: number } }).error?.code], [null, -32600], "an unsafe id is refused on any message, not rounded");
-    for (const [id, method] of [[50, "Tools/call"], [51, "tools/call "], [52, " TOOLS/CALL"], [53, "tools/call​"], [54, "tools/call\u0000"], [55, "tools/сall"]] as const) {
+    for (const [id, method] of [[50, "Tools/call"], [51, "tools/call "], [52, " TOOLS/CALL"], [53, "tools/call\u200b"], [54, "tools/call\u0000"], [55, "tools/\u0441all"], [56, "tools/call/"], [57, "tools//call"], [58, "tools.call"], [59, "TOOLS_CALL"]] as const) {
       const [r] = await s.raw(JSON.stringify({ jsonrpc: "2.0", id, method, params: { name: "read_file", arguments: {} } }));
       assert.deepEqual([(r as { id: unknown }).id, (r as { error?: { code: number } }).error?.code], [id, -32600], `${method}: ${JSON.stringify(r)}`);
     }
