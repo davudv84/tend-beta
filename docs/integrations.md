@@ -19,19 +19,19 @@ seven scenarios passed with the real product (allow, deny, approve, reject, revo
 | Anthropic SDK (`claude`) | Cooperative (`guardTool` / `gate.run`) | verified | The wrapper must surround every tool |
 | OpenAI-compatible adapter (`openaiCompatible`) | Cooperative | verified, against Anthropic's compatible endpoint only | Other servers untested |
 | OpenAI Agents SDK (`openai`) | Cooperative | verified, driving claude-haiku-4-5 through Anthropic's compatible endpoint (no OpenAI key was available) | Not run against OpenAI's own models |
-| Claude Code (`claudeCode`) | Cooperative (hooks, or the MCP proxy) | verified for the MCP-proxy path (`claude -p --bare`); hooks tested separately by `npm run e2e:claude-hooks`, `e2e:claude-coverage`, `e2e:claude-managed` (`docs/assistant-integrations.md`) | Hooks work only while installed; a repository can switch them off unless the managed install is used; `--bare` untested with hooks; macOS, Linux, WSL only |
-| MCP proxy (`mcp`) | Cooperative | verified with Claude Code and the example notes server | Covers only the MCP tools of hosts set up to use it; built-in tools of the host are not covered |
-| HTTP API and Python gate (`http`) | Cooperative | verified (Python standard-library client) | The client must act only on a yes |
+| Claude Code (`claudeCode`) | Cooperative (hooks, or the MCP proxy) | verified for the MCP-proxy path (`claude -p --bare`); hooks tested separately by `npm run e2e:claude-hooks`, `e2e:claude-coverage`, `e2e:claude-managed` (manual, not in CI, last run 2026-10-31; `docs/assistant-integrations.md`) | Hooks work only while installed; a repository can switch them off unless the managed install is used; `--bare` untested with hooks; macOS, Linux, WSL only; SF-08: the hooks redact secrets by pattern only (`tend-hooks.mjs:64-75`) |
+| MCP proxy (`mcp`) | Cooperative | verified with Claude Code and the example notes server | Single MCP tool calls need TEND's yes; covers only hosts set up to use it; built-in tools of the host are not covered. Known gap (SF-02, fix not merged): `examples/mcp-proxy/tend-mcp-proxy.mjs:73-74` forwards non-JSON lines, JSON-RPC batches and id-less `tools/call` messages unchecked. |
+| HTTP API and Python gate (`http`) | Cooperative | verified (Python standard-library client) | The client must act only on a yes. SF-07: `examples/python/tend_gate.py:71-75` `urlopen` follows redirects and keeps the Bearer header |
 | Ollama (`ollama`) | Cooperative | verified (qwen2.5 7B, last full run 2026-10-29) | Model must support tool calls |
 | LangChain, LangGraph, Mastra, PydanticAI, AutoGen, CrewAI | Cooperative | each verified with claude-haiku-4-5 | A tool not wrapped is not checked |
 | OpenAI API, Gemini, Mistral, Groq (`openaiApi`, `gemini`, `mistral`, `groq`) | Cooperative | blocked: never run with the real service | Implemented through the OpenAI-compatible adapter; treat as **unverified** |
-| Cursor (`cursor`) | Cooperative (MCP proxy; hooks exist) | blocked: never run with real Cursor | Its docs do not say a write can be blocked before it happens; the proxy covers MCP tools only; `ask` is not enforced there (`docs/assistant-integrations.md`) |
-| Cline (`cline`) | Cooperative (MCP proxy) | blocked | MCP tools only; unverified |
-| Hermes Agent, OpenClaw (`hermes`, `openclaw`) | Cooperative (MCP proxy) | blocked | Unverified |
+| Cursor (`cursor`) | Cooperative (MCP proxy; hooks exist) | blocked: never run with real Cursor | Its docs do not say a write can be blocked before it happens; the proxy covers MCP tools only, single calls (SF-02, see the MCP proxy row); `ask` is not enforced there (`docs/assistant-integrations.md`) |
+| Cline (`cline`) | Cooperative (MCP proxy) | blocked | MCP tools only; unverified. Known gap (SF-02, fix not merged): `examples/mcp-proxy/tend-mcp-proxy.mjs:73-74` forwards non-JSON lines, JSON-RPC batches and id-less `tools/call` messages unchecked. |
+| Hermes Agent, OpenClaw (`hermes`, `openclaw`) | Cooperative (MCP proxy) | blocked | Unverified. Known gap (SF-02, fix not merged): `examples/mcp-proxy/tend-mcp-proxy.mjs:73-74` forwards non-JSON lines, JSON-RPC batches and id-less `tools/call` messages unchecked. |
 | Aider (`aider`) | none | planned | No MCP or tool-call hook to intercept |
 | Gateway (8 built-in tools) | **Enforced** | tested by `src/server/gateway.test.ts` and `npm run e2e:gateway` (not part of the report) | Demonstration tools only; protects only credentials the agent does not hold |
 
-Counts: 13 verified and 8 blocked, from the report's `status` fields; Aider is `planned` in `src/lib/integrations-catalog.ts`.
+Counts: 13 verified and 8 blocked, from the report's `status` fields (report dated 2026-10-30); the `mcp` result reuses the `claudeCode` run (`scripts/verify/drivers.mjs:155`), so there are 12 independent runs; Aider is `planned` in `src/lib/integrations-catalog.ts`.
 
 ## Limits that apply to every cooperative integration
 

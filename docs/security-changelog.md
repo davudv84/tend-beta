@@ -30,8 +30,8 @@ statement; this file does not re-run them.
 ## 2026-12-01
 
 - Fail-closed tool guard for the engineering agents, round 9: linear option rules, length caps, hook timeout wrapper, deny backstops, timing
-  check by growth ratio (`06b3aee`, `b8a5fc8`, `c29d532`, `50abbed`, `e351624`). This guards the development workflow, not the product.
-- CI gate: a watchdog names and stops hung test files; branch-protection checks pin the whole gate job (`e6d0552`, `c735832`, `afc29eb`, `a4ae41b`).
+  check by growth ratio (`06b3aee`, `c29d532`, `50abbed`, `e351624`). This guards the development workflow, not the product.
+- CI gate: a watchdog names and stops hung test files; branch-protection checks pin the whole gate job (`c735832`, `afc29eb`, `a4ae41b`).
 - Dependencies: `ws` 8.23.1 (GHSA-37g9-w4hg-h9qr), `cross-spawn` 7.1.2 (GHSA-ghv9-86vm-4v8m) (`a4ac342`, `2772b15`).
 - Test policy: minimum test count raised from 658 to 763 (`7436f38`); it only goes up (`ci/test-policy.json`).
 
@@ -40,6 +40,7 @@ statement; this file does not re-run them.
 - Branch protection bound to GitHub Actions checks, with a test of the file (`338f14f`, `docs/branch-protection-main.json`).
 - Site-only proxy: prefetch headers no longer skip the filter; `noindex` on every site-only answer (`73f8c6c`, `src/lib/site-only.test.ts`).
 - PostgreSQL CI: migration lock waits bounded, transaction timeouts validated, no leaked handles (`f7d5036`, `f21ebf7`, `a5f10fd`).
+- Guard round 9: length caps, hook timeout wrapper, deny backstops (`b8a5fc8`); CI gate watchdog (`e6d0552`).
 - Development guard: destructive PostgreSQL tools critical; secret variables in arguments (`b344010`, `bb8e0f0`, `461bc9b`, `330b494`).
 
 ## 2026-11-29

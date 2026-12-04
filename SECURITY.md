@@ -7,7 +7,8 @@ Report suspected vulnerabilities privately, not in a public issue or pull reques
 **https://github.com/davudv84/tend-beta/security/advisories/new** (GitHub private vulnerability reporting; also reachable from the
 repository's Security tab, "Report a vulnerability"). Only the maintainers can see the report.
 
-There is no security e-mail address yet. TODO(founder): decide whether to publish one; until then GitHub is the only channel.
+**Private vulnerability reporting is being enabled; until then TODO(founder): interim private contact.** (It is currently disabled on the
+repository, so the link above does not accept reports yet.) There is no security e-mail address. TODO(founder): decide whether to publish one.
 
 Please include what you did, what you expected, what happened, and the version or commit. Use only your own accounts and synthetic data. Do not
 access other people's data, run denial-of-service tests, or test the hosted service beyond your own workspace. Do not disclose the problem
@@ -28,7 +29,7 @@ TEND is in beta. Only the latest commit on the default branch and the current ho
 
 See `docs/incident-response.md` (triage, severity, containment, communication) and `docs/operations.md` (secret rotation, backups,
 monitoring). Dependency and code scanning run in `.github/workflows/security.yml` (npm audit, Semgrep, eslint-plugin-security, secretlint and
-the security test suites). That workflow has not yet run on GitHub.
+the security test suites). It runs on pull requests; main (production, e8678bb) predates it and has no CI.
 
 ## What is and is not protected
 

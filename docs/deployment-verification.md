@@ -5,7 +5,8 @@ and you should not paste one into a ticket.
 
 Production is `main` at `e8678bb` and **does not include the hardening on `security/ci-green`** (`docs/security-changelog.md`). Until pull
 request #3 is merged and deployed, a production deployment is expected to fail the checks that depend on the later work; say so in your report
-rather than treating a pass on a preview as a pass for production.
+rather than treating a pass on a preview as a pass for production. Two checks tell the builds apart: `GET /sanctuary` answers 404 on
+the hardened build, and the build log shows "Deployment check passed" only on a build that has the deployment check.
 
 ## 1. Which commit is running
 
@@ -49,18 +50,18 @@ For the CSP in a real browser, run from a checkout: `node --no-warnings redteam/
 
 ## 4. Row-level security and database roles
 
-- **At every start** the server checks by actual privileges that the runtime login is restricted (not the owner, no BYPASSRLS, no
+- **At every start** (builds that contain the self-test only; on e8678bb a missing warning proves nothing) the server checks by actual privileges that the runtime login is restricted (not the owner, no BYPASSRLS, no
   CREATEROLE, cannot change the audit log tables) and refuses to start in production otherwise (`enableIsolation` in `src/server/db.ts`;
   `docs/database-roles.md`). A deployment that serves requests passed this. The exception is `TEND_DB_ISOLATION=off` or
-  `TEND_DB_ALLOW_OWNER_LOGIN=1`, which log a warning at every start; look for `WARNING: TEND_DB_ISOLATION=off` in the start-up log.
+  `TEND_DB_ALLOW_OWNER_LOGIN=1`, which log a warning at every start; look for `[tend] WARNING: TEND_DB_ISOLATION=off` and `[tend] WARNING: TEND_DB_ALLOW_OWNER_LOGIN=1` (`src/server/db.ts:650`) in the start-up log.
 - **At deploy time** the deployment check reads the migrated database without writing: ownership, row-level security enabled and a policy
   on each tenant table, runtime rights, tenant isolation (`src/server/deploy-check.mjs`, `RLS_TABLES`; test `src/server/deploy-check.test.ts`).
   It runs inside the Vercel build (`npm run build` calls `scripts/deploy-check.mjs`). Read its output in the build log.
-- **Locally, against a database you operate:** `npm run db:check` (connects, migrates, proves it can write in a rolled-back transaction),
+- **Locally, against a database you operate:** `npm run db:check` (connects, **applies migrations**, then proves it can write in a rolled-back transaction; never against production without owner approval),
   `node scripts/check-production-config.mjs <file>` (non-secret rules on a configuration file you build from your own values),
   `redteam/live/prod-config.mjs`, and `redteam/live/tenant-matrix.mjs` with row-level security on (a CI step on PostgreSQL).
 - **Beta instances:** `npm run beta:check` (configuration rules, including `TEND_DEMO=0`) and `npm run beta:live -- name=https://host` (proves
-  one instance refuses another's keys and sessions).
+  one instance refuses another's keys and sessions; owner-only: it needs each instance's admin token).
 
 ## 5. Checklist
 
@@ -70,6 +71,6 @@ For the CSP in a real browser, run from a checkout: `node --no-warnings redteam/
 | Health | `GET /api/health` | `ok: true`, `storage: "postgres"`, `schema` equal to the migrations in the build |
 | Outside check | `node scripts/hosted-check.mjs <url>` | `0 failed` |
 | Experimental pages hidden | `GET /sanctuary` | 404 |
-| Start-up log has no isolation warning | provider's log | no `WARNING: TEND_DB_ISOLATION=off` |
+| Start-up log has no isolation warning (builds with the self-test only) | provider's log | neither `[tend] WARNING: TEND_DB_ISOLATION=off` nor `[tend] WARNING: TEND_DB_ALLOW_OWNER_LOGIN=1` |
 | Deployment check passed | build log | no `BLOCKING` lines; it ends with "Deployment check passed" |
 | Audit chain verifies | `npm run tend -- audit-verify --checkpoint <the one you kept>` | verifies (needs the checkpoint to cover deleted prefixes) |

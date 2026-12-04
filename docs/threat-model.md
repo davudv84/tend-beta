@@ -8,6 +8,8 @@ Status words: **Tested** = a named test or CI step exercises it. **UNVERIFIED** 
 
 ## Read this first: who enforces
 
+> **Sections below describe the hardened build (PR #3, not merged).** Production (main @ e8678bb) does not have: roles per route, two-step sign-in, the experimental-page gate, row-level security, the start-up isolation self-test, the deployment check, or security alerts. Rows marked (hardened build) are not true in production until #3 is merged and deployed.
+
 TEND **decides**; whether the decision is **enforced** depends on the integration.
 
 | Mode | Integrations | Who stops the action |
@@ -26,7 +28,7 @@ approval (`docs/security-limitations.md`, first item of "What it does not do").
 | Agent keys (`tend_sk_...`) | Identify an agent | Stored as hashes (`src/server/agent-auth.ts`) |
 | Operator sessions, admin token, two-step secrets | Approve, change rules, manage members | `src/server/session.ts`, `mfa.ts`; secrets only as names in `docs/deployment-checklist.md` |
 | Gateway credentials | Run real tools | Server environment, read at execution time (`docs/gateway.md`, "Credential isolation") |
-| Each tenant's workspace data | Rules, requests, activity | PostgreSQL with row-level security (`docs/database-roles.md`) |
+| Each tenant's workspace data | Rules, requests, activity | PostgreSQL with row-level security (hardened build) (`docs/database-roles.md`) |
 | The audit log | Evidence of what was asked and decided | Append-only, hash-chained (`src/server/audit-chain.ts`, `docs/audit.md`) |
 
 ## Actors
@@ -52,7 +54,7 @@ operator browser --(session cookie, same-site)--> TEND server --(restricted DB l
    modes TEND cannot make the agent comply.
 2. **TEND to tool.** Only the gateway crosses it. Anyone who can read the TEND server's environment holds the gateway credentials.
 3. **Operator to TEND.** Session cookie plus origin checks; the operator sees requests but not tokens or credentials.
-4. **TEND to database.** The runtime login is a restricted role without ownership or BYPASSRLS; start-up refuses otherwise in production
+4. **TEND to database.** (hardened build) The runtime login is a restricted role without ownership or BYPASSRLS; start-up refuses otherwise in production
    (`docs/database-roles.md`).
 
 ## Threats, mitigations, evidence
@@ -61,20 +63,20 @@ operator browser --(session cookie, same-site)--> TEND server --(restricted DB l
 |---|---|---|---|---|
 | T1 | Agent runs an action without approval | Policy evaluated server-side; unlisted tool is refused; approval bound to the exact agent, tool, action, resource and detail | `src/server/authz.test.ts`, `src/server/policy.test.ts`, `npm run e2e:authz`, `npm run e2e:enforcement` | TEND's decision, all modes. **Enforcement only on the gateway tools; elsewhere the integration must honour it.** |
 | T2 | Changed request after approval | Fingerprint mismatch refused; three attempts revoke the approval | `authz.test.ts`, `src/server/gateway.test.ts` | All modes (decision); gateway (execution) |
-| T3 | Replay or double delivery | One atomic conditional update spends an authorization; idempotency keys | `src/server/revoke-race.test.ts`, `npm run e2e:enforcement` (concurrency), PostgreSQL job in `.github/workflows/security.yml` ("Concurrency guarantees on real PostgreSQL") | All modes. At most once, not exactly once (`docs/security-limitations.md`) |
+| T3 | Replay or double delivery | One atomic conditional update spends an authorization; idempotency keys | `src/server/authz.test.ts:188`, `src/server/enforcement-verify.test.ts:98` (EV-7), `src/server/gateway.test.ts:102`, `src/server/postgres.test.ts:131` and `:229` (PostgreSQL CI), `npm run e2e:enforcement` | All modes. At most once, not exactly once (`docs/security-limitations.md`) |
 | T4 | Another agent's approval or key used | Authorizations scoped per agent; keys per agent, revocable | `src/server/agent-keys.test.ts`, `src/server/tenancy.test.ts` | All |
-| T5 | TEND unreachable or erroring | Fail closed: no authorization, no run | `src/server/failure-modes.test.ts`, `npm run e2e:enforcement`, `redteam/live/hook-failclosed.mjs` | Gateway, hooks (`onFailure: block`), SDK adapters if they treat an error as a no. A custom client that ignores errors is not covered |
+| T5 | TEND unreachable or erroring | Fail closed: no authorization, no run | `src/server/failure-modes.test.ts`, `npm run e2e:enforcement`, `redteam/live/hook-failclosed.mjs` | Gateway, hooks (`onFailure: block`, Claude Code 2.1.295 or later), SDK adapters if they treat an error as a no. A custom client that ignores errors is not covered |
 | T6 | Rule bypass by rewording a shell command | Balanced v2 asks before every shell command except a few read-only ones; Strict asks always | `src/lib/agent-presets.test.ts` | Hooks. Text matching is a safety net, not a sandbox (`docs/assistant-integrations.md`) |
 | T7 | Argument tricks (missing, mistyped, padded) | Unknown values never satisfy an allow rule | `src/server/conditions.test.ts`, `redteam/live/fuzz-policy.mjs` | All |
-| T8 | Cross-tenant read or write | Workspace check on every id in the application, plus row-level security in the database | `src/server/routes.test.ts`, `src/server/tenancy.test.ts`, `src/server/postgres-tenancy.test.ts`, `redteam/live/tenant-matrix.mjs`; CI step "Defence in depth - with a route's workspace check removed, row-level security must still hold the tenant matrix" | All; needs the hardened database setup (see guarantees) |
+| T8 (hardened build) | Cross-tenant read or write | Workspace check on every id in the application, plus row-level security in the database | `src/server/routes.test.ts`, `src/server/tenancy.test.ts`, `src/server/postgres-tenancy.test.ts`, `redteam/live/tenant-matrix.mjs`; CI step "Defence in depth - with a route's workspace check removed, row-level security must still hold the tenant matrix" | All; needs the hardened database setup (see guarantees) |
 | T9 | Cross-site request or clickjacking | `__Host-` cookie, SameSite, Origin and Sec-Fetch-Site checks, CSP with nonce and `frame-ancestors 'none'` | `src/lib/csp.test.ts`, `redteam/live/csp-browser.mjs`, `scripts/hosted-check.mjs` | Operator UI and API |
-| T10 | Weak roles or two-step bypass | Role ranks per route; per-user TOTP | `src/server/rbac.test.ts`, `src/server/mfa.test.ts`, `redteam/live/rbac-matrix.mjs`; CI "Negative controls for roles and two-step sign-in" | Operators. A workspace cannot require two-step yet |
+| T10 (hardened build) | Weak roles or two-step bypass | Role ranks per route; per-user TOTP | `src/server/rbac.test.ts`, `src/server/mfa.test.ts`, `redteam/live/rbac-matrix.mjs`; CI "Negative controls for roles and two-step sign-in" | Operators. A workspace cannot require two-step yet |
 | T11 | Agent forges "a human approved" in the log | Agents may post a fixed set of event types, actor forced to `agent` | `src/server/audit.test.ts` | All |
 | T12 | Silent edit of history | Hash chain with sequence numbers; kept checkpoint | `src/server/audit-chain.test.ts`, backup drill in the PostgreSQL CI job | Detects only. Someone with database write access can recompute the chain; the checkpoint is not anchored outside TEND automatically (`docs/audit.md`, "Not implemented") |
 | T13 | Gateway credential leaks to the agent or log | Read at execution time, output allowlisted | `src/server/gateway.test.ts` | Gateway tools only |
-| T14 | Hooks switched off by a repository you open | Managed install (`--managed`) | `npm run e2e:claude-coverage`, `npm run e2e:claude-managed` | Claude Code hooks. Not covered: `--bare` mode, administrators, other hosts |
+| T14 | Hooks switched off by a repository you open | Managed install (`--managed`) | `npm run e2e:claude-coverage`, `npm run e2e:claude-managed` | Claude Code hooks. Tests are manual, not in CI (last run 2026-10-31). Not covered: `--bare` mode, administrators, other hosts |
 | T15 | Compromised dependency | Lockfile, dependency gate with expiring allow-list, CodeQL, secret scan | CI jobs `static` and CodeQL in `.github/workflows/` | Build-time only; no runtime protection |
-| T16 | Weak or missing production configuration | Start-up refuses weak admin token and unsafe database roles; deployment check before build | `src/server/deploy-check.test.ts`, `scripts/check-production-config.mjs`, `redteam/live/prod-config.mjs` | Production builds |
+| T16 (hardened build) | Weak or missing production configuration | Start-up refuses weak admin token and unsafe database roles; deployment check before build | `src/server/deploy-check.test.ts`, `scripts/check-production-config.mjs`, `redteam/live/prod-config.mjs` | Production builds |
 
 ## Not defended
 
