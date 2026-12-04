@@ -1,6 +1,7 @@
 // The customer's own audit export (GET /api/v1/audit, exportWorkspaceAudit): a workspace gets its own events with the values to recompute each
 // row's hash and a head checkpoint, never another workspace's rows. The chain spans workspaces, so continuity is deliberately not claimed.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { exportWorkspaceAudit, recomputeHash, verifyAudit, type ExportRow } from "./audit-chain.ts";
 import { memoryDb, type DB } from "./db.ts";
@@ -97,5 +98,34 @@ test("AUD-X4 the export request: page limits are validated, and the rate limit i
   for (let i = 0; i < AUDIT_EXPORTS_PER_MINUTE; i++) await get(u);
   assert.equal(await get(u), "rate_limited");
   assert.equal(await get({ userId: "user_2", workspace: "ws_b" }), "ok", "another account has its own budget");
+  await db.close();
+});
+
+test("AUD-X5 rows at or below the v2 boundary are exported as chain 1 and recompute with the pre-seq formula, rows above as chain 2", async () => {
+  const db = await memoryDb();
+  await two(db);
+  const all = await db.all<{ seq: number; id: string; agent_id: string; type: string; at: number; actor: string; data: string }>("SELECT seq, id, agent_id, type, at, actor, data FROM events ORDER BY seq");
+  const K = Number(all[Math.floor(all.length / 2)].seq);
+  // Rebuild history as a database that migrated at seq K would hold it: v1 hashes up to K, v2 after. Only an owner can do this (triggers off), which is why it is a test fixture.
+  await db.exec("ALTER TABLE events DISABLE TRIGGER USER; ALTER TABLE meta DISABLE TRIGGER USER");
+  await db.run("UPDATE meta SET value = ? WHERE key = 'events.chain.v2_after'", String(K));
+  let prev: string | null = null;
+  for (const r of all) {
+    prev = recomputeHash(prev, { ...r, seq: Number(r.seq) }, Number(r.seq) > K ? 2 : 1);
+    await db.run("UPDATE events SET hash = ? WHERE seq = ?", prev, r.seq);
+  }
+  await db.exec("ALTER TABLE events ENABLE TRIGGER USER; ALTER TABLE meta ENABLE TRIGGER USER");
+  // the formulas, written out independently of recomputeHash (they must match the database trigger exactly)
+  const sha = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
+  const x = { seq: 7, id: "e1", agent_id: "ag", type: "t", at: 5, actor: "agent", data: "{}" };
+  assert.equal(recomputeHash("p", x, 1), sha("p|e1|ag|t|5|agent|{}"));
+  assert.equal(recomputeHash("p", x, 2), sha("p|7|e1|ag|t|5|agent|{}"));
+  assert.equal((await verifyAudit(db)).ok, true, "the whole chain verifies with the boundary");
+  const rows = [...(await exportWorkspaceAudit(db, "ws_a", 0, 500)).rows, ...(await exportWorkspaceAudit(db, "ws_b", 0, 500)).rows];
+  assert.ok(rows.some((r) => r.seq <= K) && rows.some((r) => r.seq > K), "rows on both sides of the boundary");
+  for (const r of rows) {
+    assert.equal(r.chain, r.seq > K ? 2 : 1, `row #${r.seq}`);
+    assert.ok(recomputes(r), `row #${r.seq} recomputes`);
+  }
   await db.close();
 });
