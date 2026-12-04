@@ -485,3 +485,19 @@ test("anchored redaction: secrets in commands, flags and URL parameters are stil
     ["Write", { file_path: "/home/user/project/src/auth/token=helpers.ts" }],
   ]) assert.equal(toRequest(tool, input).hidden, undefined, `not a secret: ${JSON.stringify(input)}`);
 });
+// Round-4 review of e17d223: 11 real forms that the first anchoring let through in plain text.
+test("anchored redaction still replaces prefixed flags and NAME=value after = . , : or a letter", () => {
+  for (const [secret, kept] of [
+    ["oauth2 --client-secret hunter2 x", "--client-secret ***"], ["migrate --db-password=hunter2", "--db-password=***"],
+    ["cli --auth-token hunter2", "--auth-token ***"], ["cli --access-token=hunter2", "--access-token=***"],
+    ["kubectl create secret generic s --from-literal=DB_PASSWORD=hunter2", "DB_PASSWORD=***"], ["helm install x --set auth.password=hunter2", "password=***"],
+    ["docker run --env=API_KEY=hunter2 img", "API_KEY=***"], ["docker run -eAPI_KEY=hunter2 img", "API_KEY=***"],
+    ["mount -o username=u,password=hunter2 //srv/share /mnt", "password=***"], ["java -Ddb.password=hunter2 -jar app.jar", "password=***"],
+    ['$env:DB_PASSWORD="hunter2"', "DB_PASSWORD=***"],
+  ]) {
+    const r = redact(secret);
+    assert.ok(!r.includes("hunter2") && r.includes(kept), `${secret} → ${r}`);
+  }
+  // Left as they are by design: a value inside a path segment or a URL path (the remaining cost of anchoring).
+  for (const p of ["/srv/app/auth/token=hunter2/config.json", "https://api.example/v1/key=hunter2/items"]) assert.equal(redact(p), p);
+});
