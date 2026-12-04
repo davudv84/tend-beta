@@ -87,7 +87,7 @@ jobs:
         run: node redteam/mutation-controls.mjs --only=M-19,M-20,M-21,M-22
       # No database: these run the MCP proxy, hooks and SDK tests (the Python SDK check needs python3, which ubuntu-latest ships; it fails if absent).
       - name: Negative controls for the agent integrations (MCP proxy, hooks, SDK redirects)
-        run: node redteam/mutation-controls.mjs --only=M-24,M-25,M-26,M-27,M-28,M-29,M-30,M-31,M-32,M-33,M-34,M-35,M-36,M-37,M-38,M-39,M-40,M-41
+        run: node redteam/mutation-controls.mjs --only=M-24,M-25,M-26,M-27,M-28,M-29,M-30,M-31,M-32,M-33,M-34,M-35,M-36,M-37,M-38,M-39,M-40,M-41,M-42,M-43
 
   postgres:
     name: Concurrency guarantees on real PostgreSQL
