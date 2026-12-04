@@ -7,7 +7,7 @@ import { passwordSignIn, register } from "./accounts.ts";
 import { memoryDb, type Q } from "./db.ts";
 import { route, HttpError } from "./http.ts";
 import { setActor } from "./db-context.ts";
-import { deliverAlert, redact, securityEvent, _testHooks, type Alert } from "./security-events.ts";
+import { deliverAlert, redact, securityEvent, _newInstance, _testHooks, type Alert } from "./security-events.ts";
 
 process.env.TEND_ADMIN_TOKEN = "t".repeat(8) + "0123456789abcdefghijklmnop";
 process.env.TEND_TRUSTED_PROXY = "1";
@@ -133,6 +133,55 @@ test("MON-9 a failing counter store never breaks the caller: the event is logged
   await _settled();
   assert.ok(lines.some((l) => l.kind === "signin.failed"), "events are still logged");
   assert.deepEqual(sent.map((a) => a.rule), ["mfa_failures"], "with the store down this process alerts on its own count");
+  assert.equal(lines.filter((l) => l.kind === "counter.fallback").length, 1, "the fallback is announced once, not per event");
   _testHooks(null);
   await db.close();
+});
+
+test("MON-10 (SF-10) one counter transaction per instance at a time; events that arrive meanwhile are added into the next one", async () => {
+  const { _settled } = await import("./security-events.ts");
+  const real = await memoryDb();
+  let inFlight = 0, maxInFlight = 0, secSpends = 0;
+  const slow = { ...real, get: async (sql: string, ...p: unknown[]) => {
+    if (String(p[0]).startsWith("sec:")) secSpends++;
+    maxInFlight = Math.max(maxInFlight, ++inFlight);
+    await new Promise((r) => setTimeout(r, 2));
+    try { return await real.get(sql, ...p); } finally { inFlight--; }
+  } } as unknown as Q;
+  capture(); _testHooks({ sink: () => {}, deliver: async () => {}, store: slow });
+  const t0 = Math.floor(Date.now() / 900_000) * 900_000 + 1_000;
+  for (let i = 0; i < 40; i++) securityEvent("mfa.failed", { account: "u_flood" }, t0 + i); // one key
+  for (let i = 0; i < 40; i++) securityEvent("signin.failed", { account: `u_${i}` }, t0 + i); // many keys
+  await _settled();
+  assert.equal(maxInFlight, 1, "never two counter transactions at once");
+  const row = await real.get<{ n: number }>("SELECT n FROM rate_limits WHERE key LIKE 'sec:mfa_failures|%'");
+  assert.equal(row?.n, 40, "nothing lost");
+  assert.ok(secSpends <= 44, `the 40 events of each rule took ${secSpends} spends: coalesced (about 44), not one per event (120)`);
+  _testHooks(null);
+  await real.close();
+});
+
+test("MON-11 (SF-10) one more alert per order of magnitude over the threshold: a small page does not hide a flood", async () => {
+  const { _settled } = await import("./security-events.ts");
+  const shared = await memoryDb();
+  const { sent } = capture(); _testHooks({ sink: () => {}, deliver: async (a) => { sent.push(a); }, store: shared });
+  const t0 = Math.floor(Date.now() / 900_000) * 900_000 + 1_000;
+  let at = t0;
+  const burst = async (n: number) => { for (let i = 0; i < n; i++) securityEvent("mfa.failed", { account: "u_v" }, at++); await _settled(); };
+  await burst(3); assert.deepEqual(sent.map((a) => a.count), [3]);
+  await burst(4); assert.equal(sent.length, 1, "7 events: same order of magnitude as the threshold, no new page");
+  await burst(30); assert.deepEqual(sent.map((a) => a.count), [3, 37], "37 events: ten times the threshold, a second page");
+  _newInstance();
+  await burst(1); assert.equal(sent.length, 2, "another instance learns from the shared counter that the page was sent");
+  _testHooks(null);
+  await shared.close();
+});
+
+test("MON-12 (SF-10) critical rules (threshold 1) are counted synchronously here, with a shared store set, and raise their alert before the call returns", () => {
+  const sent: Alert[] = [];
+  _testHooks({ sink: () => {}, deliver: async (a) => { sent.push(a); }, store: {} as unknown as Q });
+  const raised = securityEvent("audit.failed", {});
+  assert.deepEqual(raised.map((a) => a.rule), ["audit_integrity"]);
+  assert.deepEqual(sent.map((a) => a.rule), ["audit_integrity"], "delivery started in the same tick");
+  _testHooks(null);
 });

@@ -1,7 +1,7 @@
 import { isIP } from "node:net";
 import { currentSession, type Session } from "./session.ts";
 import { bindSystem, bindWorkspace, dbContext, setActor, withRequestContext } from "./db-context.ts";
-import { securityEvent } from "./security-events.ts";
+import { securityEvent, _settled } from "./security-events.ts";
 import { config } from "./config.ts";
 import type { Q } from "./db.ts";
 import { spend } from "./limits.ts";
@@ -60,6 +60,8 @@ export function route<C>(fn: (req: Request, ctx: C) => Promise<Response> | Respo
   return (req: Request, ctx: C) => withRequestContext(async () => {
     // Site-only showcase (src/lib/site-only.ts): no API at all; refused before the route's own code (or the database) is reached.
     if (process.env.TEND_SITE_ONLY === "1") return json({ error: "not_found", message: "Not available on this site." }, 404);
+    // Security counting and alert delivery started by this request finish after the response (a serverless function may freeze once it is sent).
+    await afterResponse(_settled);
     try {
       const res = await fn(req, ctx);
       await deliverQueued();

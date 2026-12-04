@@ -38,13 +38,19 @@ put a small relay in front, or use a tool such as PagerDuty's or Opsgenie's gene
 
 - **VERIFIED:** delivery to a receiver on this machine over HTTP, from the unit tests (MON-4) and from a production build reacting to 30 real
   failed sign-ins (`scripts/alerts-e2e.mjs`, embedded database and PostgreSQL): exactly one alert, no e-mail, password or address in it.
-- **NOT VERIFIED:** delivery to a real paging or chat service; behaviour across many real serverless instances. The shared counting is verified only on PGlite with a simulated second instance (`MON-8`, `MON-9`); on PostgreSQL it runs in CI only (`RLS-16`).
+- **NOT VERIFIED:** delivery to a real paging or chat service; behaviour across many real serverless instances. The shared counting is verified only on PGlite with a simulated second instance (`MON-8` to `MON-12`; the `after()` registration in `route()` is untested outside a real Next server); on PostgreSQL it runs in CI only (`RLS-16`).
 
 ## Limits
 
-- On PostgreSQL the counters are shared by every instance (the `rate_limits` table, one fixed window per rule and key, one alert per rule and key
-  per 15 minutes in total), so a distributed attack on Vercel counts together. A fixed window can lag a sliding one by up to one window. On the
-  embedded database, and while the counter store is failing, each process counts on its own. Counting never delays, fails or decides a request.
+- On PostgreSQL the counters are shared by every instance (the `rate_limits` table, one fixed window per rule and key), so a distributed attack on
+  Vercel counts together. The alert is decided by a second counter: one alert per rule and key per 15 minutes, and one more for each tenfold increase
+  over the threshold (25 events page once; 250 page again). Counting runs after the response (`after()` in `route()`), at most one counter transaction
+  per instance at a time, queued events added into the next one; it never fails or decides a request, but it does use database connections.
+  The rules with threshold 1 (`audit_integrity`, `tenant_isolation_failure`) are counted in the process itself, at once, and may page once per instance.
+  **Limit of the fixed window:** it is aligned to the clock, so a burst across a window edge can hold up to 2 x (threshold - 1) events and never alert.
+  Example: 4 wrong second-factor codes in 20 seconds, 2 at 14:59:50 and 2 at 15:00:10, raise no alert (threshold 3), though the account lockout still
+  applies. On the embedded database, and while the counter store is failing (one `counter.fallback` log line, at most every 5 minutes), each process
+  counts on its own.
   Still forward the log lines (Vercel log drain) to a log platform and put the same rules there; the line format above is stable for that.
 - No persistence of alerts, no dashboard, no on-call routing (operator-side, `docs/incident-response.md`).
 - Scheduled audit-chain verification is not built in: run `npm run tend -- audit-verify --checkpoint …` from a scheduler (a failure raises the
