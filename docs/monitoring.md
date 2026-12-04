@@ -14,7 +14,7 @@ events), refused operator requests (403 for missing rights, `*_not_found` for id
 routes, start-up refusing tenant isolation, audit-chain checks (`/api/admin/audit`, also behind `npm run tend -- audit-verify`), and agent key
 and policy changes.
 
-## Alert rules (per server instance)
+## Alert rules (counted across instances on PostgreSQL)
 
 | Rule | Counts | Threshold | Severity | Action (`docs/incident-response.md`) |
 | --- | --- | --- | --- | --- |
@@ -38,12 +38,14 @@ put a small relay in front, or use a tool such as PagerDuty's or Opsgenie's gene
 
 - **VERIFIED:** delivery to a receiver on this machine over HTTP, from the unit tests (MON-4) and from a production build reacting to 30 real
   failed sign-ins (`scripts/alerts-e2e.mjs`, embedded database and PostgreSQL): exactly one alert, no e-mail, password or address in it.
-- **NOT VERIFIED:** delivery to a real paging or chat service; behaviour across many serverless instances.
+- **NOT VERIFIED:** delivery to a real paging or chat service; behaviour across many real serverless instances. The shared counting is verified only on PGlite with a simulated second instance (`MON-8`, `MON-9`); on PostgreSQL it runs in CI only (`RLS-16`).
 
 ## Limits
 
-- Counters are in memory per instance. On Vercel a distributed attack may stay under every threshold. Forward the log lines (Vercel log drain)
-  to a log platform and put the same rules there; the line format above is stable for that.
+- On PostgreSQL the counters are shared by every instance (the `rate_limits` table, one fixed window per rule and key, one alert per rule and key
+  per 15 minutes in total), so a distributed attack on Vercel counts together. A fixed window can lag a sliding one by up to one window. On the
+  embedded database, and while the counter store is failing, each process counts on its own. Counting never delays, fails or decides a request.
+  Still forward the log lines (Vercel log drain) to a log platform and put the same rules there; the line format above is stable for that.
 - No persistence of alerts, no dashboard, no on-call routing (operator-side, `docs/incident-response.md`).
 - Scheduled audit-chain verification is not built in: run `npm run tend -- audit-verify --checkpoint …` from a scheduler (a failure raises the
   critical alert through the same route).
