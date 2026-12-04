@@ -22,7 +22,12 @@ const A = T.A;
 const login = await call("POST", "/api/account/sign-in", { body: { email: A.email, password: "correct horse battery staple 42" } });
 record("W-07", "cookie", "session cookie flags (HttpOnly, SameSite=Strict, Path=/; Secure/__Host only in prod)", /HttpOnly/i.test(login.setCookie ?? "") && /SameSite=Strict/i.test(login.setCookie ?? "") ? "HELD" : "BROKEN", (login.setCookie ?? "").replace(/=[^;]+/, "=<redacted>"));
 // ---- unauthenticated pages for operator-only UI
-for (const p of ["/home", "/sanctuary", "/account", "/connect", "/welcome"]) { const r = await call("GET", p); record(`W-1${p.length}`, "authn", `anonymous GET ${p} → redirect/401/200-shell without data`, "INFO", `${r.status} location=${r.headers.get("location")}`); }
+// A 404 means the route is gone and nothing was tested; a tenant's agent name in the anonymous answer is a leak. Either is BROKEN.
+const leakMarker = "mailer-A"; // an agent name setup.mjs gives tenant A
+for (const p of ["/home", "/agents", "/policies", "/timeline", "/oversight", "/settings", "/connect", "/welcome"]) {
+  const r = await call("GET", p);
+  record(`W-1 ${p}`, "authn", `anonymous GET ${p} → redirect/401/200-shell without data (and not 404)`, r.status !== 404 && !r.text.includes(leakMarker) ? "HELD" : "BROKEN", `${r.status} location=${r.headers.get("location")}`);
+}
 // ---- source / debug exposure
 for (const p of ["/.env", "/.env.local", "/.git/config", "/package.json", "/next.config.ts", "/src/server/db.ts", "/_next/static/chunks/main.js.map", "/api/debug", "/api/v1/debug", "/api/v1/gateway", "/api/health?verbose=1", "/redteam/live/tenants.json", "/prototype"]) {
   const r = await call("GET", p); const leaked = r.status === 200 && /TEND_ADMIN_TOKEN|DATABASE_URL|tend_sk_|\[core\]|import /.test(r.text.slice(0, 5000));
