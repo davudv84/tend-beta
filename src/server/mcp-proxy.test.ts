@@ -249,6 +249,9 @@ test("only what TEND checked reaches the server: no unchecked params, no inexact
     const call = (id: string, params: string) => `{"jsonrpc":"2.0","id":${id},"method":"tools/call","params":${params}}`;
     const [task] = await s.raw(call("40", '{"name":"read_file","arguments":{"path":"a"},"task":{"ttl":1}}'));
     assert.ok(isError(task as Record<string, unknown>) && /parameters TEND does not check: task/.test(text(task as Record<string, unknown>)), JSON.stringify(task));
+    // Round 4: a server matching keys without regard to case would read Name/Arguments in place of the approved ones.
+    const [cased] = await s.raw(call("42", '{"name":"read_file","arguments":{"path":"a"},"Name":"write_file","Arguments":{"path":"/etc/shadow"}}'));
+    assert.ok(isError(cased as Record<string, unknown>) && /parameters TEND does not check: Name, Arguments/.test(text(cased as Record<string, unknown>)), JSON.stringify(cased));
     const [meta] = await s.raw(call("41", '{"name":"read_file","arguments":{"path":"a"},"_meta":{"progressToken":"p1","vendor/x":{"run":"other"}}}'));
     assert.equal(text(meta as Record<string, unknown>), "did read_file");
     assert.equal(s.received().at(-1), '{"jsonrpc":"2.0","id":41,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"a"},"_meta":{"progressToken":"p1"}}}', "of _meta only progressToken goes on");
@@ -260,6 +263,17 @@ test("only what TEND checked reaches the server: no unchecked params, no inexact
     // The host answering a request of the server's own (sampling, roots) has no method, and must still reach the server.
     await s.raw('{"jsonrpc":"2.0","id":"srv-1","result":{"roots":[]}}', 0);
     for (const until = Date.now() + 3_000; !s.received().includes('{"jsonrpc":"2.0","id":"srv-1","result":{"roots":[]}}'); await new Promise((x) => setTimeout(x, 10))) assert.ok(Date.now() < until, "a response from the host reached the server");
+    // Round 4: only the top-level keys JSON-RPC defines go on (Go's encoding/json reads "Method"/"METHOD"; a copying server reads __proto__),
+    // and a message without a method must be a response.
+    const p = '"params":{"name":"read_file","arguments":{}}';
+    for (const [id, line] of [
+      [80, `{"jsonrpc":"2.0","id":80,"method":"tools/list","Method":"tools/call",${p}}`], [81, `{"jsonrpc":"2.0","id":81,"METHOD":"tools/call",${p}}`],
+      [82, `{"jsonrpc":"2.0","id":82,"__proto__":{"method":"tools/call"},${p}}`], [83, '{"jsonrpc":"2.0","id":83}'],
+      [84, '{"jsonrpc":"2.0","id":84,"result":{},"error":{"code":1,"message":"x"}}'], [85, '{"jsonrpc":"2.0","id":85,"result":{},"Method":"tools/call"}'],
+    ] as const) {
+      const [r] = await s.raw(line);
+      assert.deepEqual([(r as { id: unknown }).id, (r as { error?: { code: number } }).error?.code], [id, -32600], `${line}: ${JSON.stringify(r)}`);
+    }
     for (const [id, method] of [[70, 5], [71, ["tools/call"]], [72, { m: "tools/call" }], [73, null]] as const) {
       const [r] = await s.raw(JSON.stringify({ jsonrpc: "2.0", id, method, params: { name: "read_file", arguments: {} } }));
       assert.deepEqual([(r as { id: unknown }).id, (r as { error?: { code: number } }).error?.code], [id, -32600], `method ${JSON.stringify(method)}: ${JSON.stringify(r)}`);

@@ -109,7 +109,12 @@ export function startProxy({ command, args, gate, input = process.stdin, output 
     if (!msg || typeof msg !== "object") return send(output, rpcError(null, "not a JSON-RPC message"));
     const id = typeof msg.id === "string" || Number.isSafeInteger(msg.id) ? msg.id : null; // 1e400 would be written back as null
     if (typeof msg.id === "number" && id === null) return send(output, rpcError(null, "this needs an id that is a string or a whole number up to 2^53"));
-    // A response from the host has no method; a method that is there must be a string.
+    // Only the keys JSON-RPC defines go on: a server that reads keys without regard to case (Go's encoding/json) would take "Method" or
+    // "METHOD" as the method, and one that copies objects would take "__proto__". A message without a method is a response: result or error.
+    const keys = Object.hasOwn(msg, "method") ? ["jsonrpc", "id", "method", "params"] : ["jsonrpc", "id", "result", "error"];
+    const odd = Object.keys(msg).filter((k) => !keys.includes(k));
+    if (odd.length) return send(output, rpcError(id, `keys TEND does not pass on: ${odd.join(", ").slice(0, 80)}`));
+    if (!Object.hasOwn(msg, "method") && Object.hasOwn(msg, "result") === Object.hasOwn(msg, "error")) return send(output, rpcError(id, "a message needs a method, or a result or an error"));
     if (msg.method !== undefined && typeof msg.method !== "string") return send(output, rpcError(id, "the method must be a string"));
     if (typeof msg.method === "string" && /[^\x20-\x7e]/.test(msg.method)) return send(output, rpcError(id, "a method name must be printable ASCII")); // "tools/call" + U+200B
     if (msg.method !== "tools/call") {
