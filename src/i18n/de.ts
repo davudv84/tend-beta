@@ -1877,6 +1877,7 @@ export const de: Dict = {
       allowed: "Einmal erlaubt. Der Agent kann es jetzt ein Mal ausführen.",
       denied: "Nicht erlaubt. Es wird nicht ausgeführt.",
       details: "Details",
+      argsTruncated: "Gekürzt: Nicht alle Argumente werden angezeigt. Lehnen Sie ab, wenn Sie alles sehen müssen.",
       rows: { assistant: "Agent", action: "Aktion", args: "Argumente", item: "Gegenstand", detail: "Einzelheit", id: "Anfrage", asked: "Angefragt", lapses: "Verfällt" },
       change: "Ändern, was Ihre Zustimmung braucht",
       technical: "In der technischen Ansicht öffnen",

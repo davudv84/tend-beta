@@ -1891,6 +1891,7 @@ export const en = {
       allowed: "Allowed once. The agent can now run it, one time.",
       denied: "Not allowed. It won’t run.",
       details: "Details",
+      argsTruncated: "Shortened: not every argument is shown. Reject if you need to see everything.",
       rows: { assistant: "Agent", action: "Action", args: "Arguments", item: "Item", detail: "Detail", id: "Request", asked: "Asked", lapses: "Expires" },
       change: "Change what needs your OK",
       technical: "Open in the technical view",
