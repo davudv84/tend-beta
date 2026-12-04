@@ -571,3 +571,23 @@ test("RLS-15 the production incident: a release started with only the owner logi
     await admin.end().catch(() => {});
   }
 });
+
+test("RLS-16 shared alert counters under the restricted login: they count from any tenant's request and with no context, hold only hashed keys, and give one alert", { skip }, async () => {
+  const { securityEvent, _testHooks, _newInstance, _settled } = await import("./security-events.ts");
+  const w = await world();
+  const sent: string[] = [];
+  try {
+    _testHooks({ sink: () => {}, deliver: async (a) => { sent.push(a.rule); }, store: w.db });
+    const t0 = Math.floor(Date.now() / 900_000) * 900_000 + 1_000;
+    const ev = async (i: number) => { _newInstance(); securityEvent("mfa.failed", { account: "ua-raw-id" }, t0 + i); await _settled(); };
+    await asTenant("wa", () => ev(0)); // from a request of one tenant
+    await asTenant("wb", () => ev(1)); // from a request of another
+    await noContext(() => ev(2)); // and outside any request
+    assert.deepEqual(sent, ["mfa_failures"], "three events on three 'instances' and contexts: one alert");
+    const rows = await asSystem(() => w.db.all<{ key: string; n: number }>("SELECT key, n FROM rate_limits WHERE key LIKE 'sec%'"));
+    const keys = rows.map((r) => r.key);
+    assert.equal(rows.find((r) => r.key.startsWith("sec:"))?.n, 3, "the shared row holds all three (the local fallback would leave it empty)");
+    assert.ok(keys.length >= 2 && keys.every((k) => /^sec(alert)?:mfa_failures\|[0-9a-f]{16}(\|0)?$/.test(k)), `only a rule, a hash and a level: ${keys.join(", ")}`);
+    assert.ok(!keys.join().includes("ua-raw-id"));
+  } finally { _testHooks(null); await w.close(); }
+});

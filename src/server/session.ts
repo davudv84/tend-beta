@@ -83,7 +83,7 @@ const NEVER_DROPPED = new Set<AuthEventType>(["member.joined", "member.invite_re
  */
 export async function audit(q: Q, type: AuthEventType, o: { sessionId?: string; client?: string; reason?: string; userId?: string; now?: number } = {}) {
   const now = o.now ?? Date.now();
-  // Monitoring sees every event, also those past the table's budget below (redacted, counted per instance: security-events.ts).
+  // Monitoring sees every event, also those past the table's budget below (redacted, counted across instances through the database on PostgreSQL: security-events.ts).
   const fields = { account: o.userId, session: o.sessionId, client: o.client, reason: o.reason, workspace: dbContext()?.workspace };
   securityEvent(type, fields, now);
   if (type === "signin.failed" && o.reason === "mfa_invalid") securityEvent("mfa.failed", fields, now);

@@ -101,7 +101,7 @@ TEND emits redacted security events and raises alerts to `TEND_ALERT_WEBHOOK_URL
 | `audit-verify` not ok | scheduled job | The log was changed. Treat as an incident. |
 | `GET /api/health` not `ok`, or `schema` lower than expected | uptime check | Down, or an old schema. |
 
-**Not implemented:** metrics, persistent alerts, anomaly detection, a SIEM integration. Alert counters are per server instance.
+**Not implemented:** metrics, persistent alerts, anomaly detection, a SIEM integration. Alert counters are shared across instances on PostgreSQL (see `docs/monitoring.md`); on the embedded database they are per process.
 
 ## Vulnerability management
 
