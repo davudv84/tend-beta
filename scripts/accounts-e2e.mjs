@@ -26,12 +26,14 @@ async function call(method, p, { body, cookie, key } = {}) {
   return { status: res.status, body: data, setCookie: res.headers.get("set-cookie") };
 }
 const cookieOf = (r) => r.setCookie?.split(";")[0];
-const mailTo = async (email, wait = 20_000) => {
-  // Mails are sent after the response; the outbox may take a moment.
+const mailTo = async (email, wait = 20_000, want = "") => {
+  // Mails are sent after the response; the outbox may take a moment. `want`: wait for a mail (of the latest ones) that contains this text,
+  // not merely for the first file to exist for the address (a sign-up mail is already there when the approval mail is awaited).
   for (const end = Date.now() + wait; ; await new Promise((r) => setTimeout(r, 100))) {
     let files = [];
     try { files = readdirSync(path.join(dir, "outbox")).filter((f) => f.includes(email)).sort(); } catch {}
-    if (files.length || Date.now() > end) return files.length ? readFileSync(path.join(dir, "outbox", files.at(-1)), "utf8") : "";
+    const texts = files.map((f) => readFileSync(path.join(dir, "outbox", f), "utf8")).filter((t) => t.includes(want));
+    if (texts.length || Date.now() > end) return texts.length ? texts.at(-1) : "";
   }
 };
 const tokenIn = (mail) => /#token=([A-Za-z0-9_-]{43})/.exec(mail)?.[1];
@@ -65,7 +67,7 @@ async function main() {
     const admin = cookieOf(await call("POST", "/api/operator/session", { body: { token: ADMIN } }));
     const users = (await call("GET", "/api/admin/users", { cookie: admin })).body.users;
     for (const u of users) await call("POST", `/api/admin/users/${u.id}`, { cookie: admin, body: { action: "approve" } });
-    check(users.length === 2 && (await mailTo("ada@example.com")).includes("approved"), "both accounts approved; the approval is mailed");
+    check(users.length === 2 && (await mailTo("ada@example.com", 20_000, "approved")).includes("approved"), "both accounts approved; the approval is mailed");
     const A = cookieOf(await call("POST", "/api/account/sign-in", { body: { email: "ada@example.com", password: PW } }));
     const B = cookieOf(await call("POST", "/api/account/sign-in", { body: { email: "bo@example.com", password: PW } }));
     const viewA = (await call("GET", "/api/v1/state", { cookie: A })).body;
@@ -121,7 +123,7 @@ async function main() {
     const fg1 = await call("POST", "/api/account/forgot", { body: { email: "ada@example.com" } });
     const fg2 = await call("POST", "/api/account/forgot", { body: { email: "nobody@example.com" } });
     check(fg1.status === fg2.status && JSON.stringify(fg1.body) === JSON.stringify(fg2.body), "forgot password answers the same for any address");
-    const resetToken = tokenIn(await mailTo("ada@example.com"));
+    const resetToken = tokenIn(await mailTo("ada@example.com", 20_000, "Choose a new password"));
     const B2 = B; // Bo stays signed in; Ada's reset must not touch him
     check((await call("POST", "/api/account/reset", { body: { token: resetToken, password: "a whole new passphrase" } })).status === 200, "Ada sets a new password from the mailed link");
     check((await call("POST", "/api/account/reset", { body: { token: resetToken, password: "and yet another one" } })).status === 400, "the reset link works once");
