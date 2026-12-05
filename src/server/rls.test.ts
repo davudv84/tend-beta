@@ -573,7 +573,7 @@ test("RLS-15 the production incident: a release started with only the owner logi
   }
 });
 
-test("RLS-16shared alert counters under the restricted login: they count from any tenant's request and with no context, hold only hashed keys, and give one alert", { skip }, async () => {
+test("RLS-16 shared alert counters under the restricted login: they count from any tenant's request and with no context, hold only hashed keys, and give one alert", { skip }, async () => {
   const { securityEvent, _testHooks, _newInstance, _settled } = await import("./security-events.ts");
   const w = await world();
   const sent: string[] = [];
@@ -593,7 +593,7 @@ test("RLS-16shared alert counters under the restricted login: they count from an
   } finally { _testHooks(null); await w.close(); }
 });
 
-test("RLS-17the audit checkpoint under the restricted login: in system context it is the global head; in one tenant's context it would not be", { skip }, async () => {
+test("RLS-17 the audit checkpoint under the restricted login: in system context it is the global head; in one tenant's context it would not be", { skip }, async () => {
   const { logCheckpoint, verifyAudit } = await import("./audit-chain.ts");
   const w = await world();
   const line = async (run: <T>(f: () => Promise<T>) => Promise<T>) => { delete (globalThis as { __tendCp?: unknown }).__tendCp; const out: string[] = []; await run(() => logCheckpoint(w.db, Date.now(), (l) => out.push(l))); return out.length ? JSON.parse(out[0]) : null; };
