@@ -28,6 +28,12 @@ export function setActor(actor: string) { const c = als.getStore(); if (c && !c.
 /** How long this request has waited for the event lock so far (adds `ms` to it): db.ts shares one lock-wait budget among all the request's transactions. */
 export function lockWaited(ms = 0) { const c = als.getStore(); if (!c) return 0; return (c.lockWaited = (c.lockWaited ?? 0) + ms); }
 
+/**
+ * Work that follows the gated step of a request, or runs after its response (the gateway's outcome record, after() tasks), starts with a lock-wait
+ * budget of its own: it must not inherit what the request already waited. Works on a copy of the context (binds made inside do not reach the request).
+ */
+export const withFreshLockBudget = <T>(fn: () => T): T => { const c = als.getStore(); return c ? als.run({ ...c, lockWaited: 0 }, fn) : fn(); };
+
 /** A fresh, unauthenticated context for one request (route handlers and server pages). Mutated in place once the caller is authenticated. */
 export const withRequestContext = <T>(fn: () => T): T => als.run({}, fn);
 
@@ -46,7 +52,7 @@ export function bindSystem() {
   if (c) c.system = true;
 }
 
-/** Runs one reviewed cross-tenant operation. Whatever it binds stays inside it. */
+/** Runs one reviewed cross-tenant operation. Whatever it binds stays inside it, and so do its event-lock waits: they are not deducted from the request's budget (docs/operations.md). */
 export const asSystem = <T>(fn: () => Promise<T>): Promise<T> => als.run({ ...(als.getStore() ?? {}), system: true }, fn);
 
 /**

@@ -718,3 +718,34 @@ test("LT-4 (SF-09) the lock wait is one budget per request: chained transactions
     await t.close();
   }
 });
+
+test("LT-5 (SF-09) work after the gated step (the gateway's outcome record, after-response tasks) gets a fresh lock budget, not what the request already spent", { skip }, async () => {
+  const { lockWaited, withRequestContext } = await import("./db-context.ts");
+  const { record } = await import("./gateway.ts");
+  const { afterResponse } = await import("./http.ts");
+  const t = await tempDb();
+  const u = new URL(URL_); u.pathname = `/${(await t.db.get<{ d: string }>("SELECT current_database() AS d"))!.d}`;
+  const holder = new pg.Client({ connectionString: u.toString() });
+  const hold = async (ms: number) => { await holder.query("BEGIN"); await holder.query("SELECT pg_advisory_xact_lock($1)", [LOCK.EVENTS]); setTimeout(() => void holder.query("ROLLBACK"), ms); };
+  try {
+    await holder.connect();
+    const agent = await agentWithPolicy(t.db);
+    const tools = () => count(t.db, "SELECT COUNT(*)::int AS n FROM events WHERE agent_id = ? AND type = 'tool.called'", agent.id);
+    await withRequestContext(async () => {
+      lockWaited(3_000); // this request has spent its whole budget (consume waited, say) and the tool has run
+      assert.equal(await sqlState(() => t.db.tx((q) => q.lockEvents())), "ok", "(uncontended: the 50 ms floor is enough)");
+      await hold(1_500);
+      const s = Date.now();
+      await record(t.db, agent.id, { outcome: "success" });
+      assert.equal(await tools(), 1, `the outcome was recorded although the request had spent its budget (took ${Date.now() - s} ms)`);
+      assert.ok(Date.now() - s >= 1_000, "it really waited for the lock");
+      await hold(1_500);
+      const done = new Promise<string>((resolve) => void afterResponse(async () => { try { await t.db.tx((q) => q.lockEvents()); resolve("ok"); } catch (e) { resolve((e as { code?: string }).code ?? "error"); } }));
+      assert.equal(await done, "ok", "after-response work waited for the lock with a fresh budget");
+    });
+  } finally {
+    await holder.query("ROLLBACK").catch(() => {});
+    await holder.end().catch(() => {});
+    await t.close();
+  }
+});

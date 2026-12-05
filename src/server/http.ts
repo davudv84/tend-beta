@@ -1,6 +1,6 @@
 import { isIP } from "node:net";
 import { currentSession, type Session } from "./session.ts";
-import { bindSystem, bindWorkspace, dbContext, setActor, withRequestContext } from "./db-context.ts";
+import { bindSystem, bindWorkspace, withFreshLockBudget, dbContext, setActor, withRequestContext } from "./db-context.ts";
 import { securityEvent } from "./security-events.ts";
 import { config } from "./config.ts";
 import type { Q } from "./db.ts";
@@ -40,7 +40,7 @@ export const json = (data: unknown, status = 200, headers: Record<string, string
  * agent's answer. Outside a request (tests, scripts) it simply runs. Failures are logged without detail and never reach the caller.
  */
 export async function afterResponse(task: () => Promise<unknown>) {
-  const run = () => task().catch((e) => console.error("[tend] background delivery failed:", (e as Error).message));
+  const run = () => withFreshLockBudget(task).catch((e) => console.error("[tend] background delivery failed:", (e as Error).message));
   try {
     const { after } = await import("next/server.js");
     after(run);

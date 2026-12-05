@@ -14,6 +14,7 @@
 //    It is never returned, stored, put in an event or logged; tool output passes through a per-tool allowlist.
 //  - Errors from the tool are reduced to a code. Upstream messages never reach the agent, the event log or the console.
 //  - Every refusal and every execution leaves an event (identifiers only, never params beyond the bound fields).
+import { withFreshLockBudget } from "./db-context.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
@@ -488,7 +489,8 @@ async function invoke(tool: Tool<unknown>, params: unknown, credential: string, 
  * durable record that it was authorized, and the missing outcome is the visible sign that this write failed.
  */
 const RECORD_ATTEMPTS = 3;
-async function record(db: DB, agentId: string, data: Record<string, unknown>) {
+export const record = (db: DB, agentId: string, data: Record<string, unknown>) => withFreshLockBudget(() => recordAttempts(db, agentId, data)); // the action already happened: the full lock wait, not what the request spent
+async function recordAttempts(db: DB, agentId: string, data: Record<string, unknown>) {
   for (let attempt = 1; attempt <= RECORD_ATTEMPTS; attempt++) {
     try {
       await db.tx((q) => insertEvent(q, { agentId, type: "tool.called", actor: "system", data: { ...data, via: "gateway" } }));
