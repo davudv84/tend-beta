@@ -7,7 +7,7 @@ import { test } from "node:test";
 import pg from "pg";
 import { decide, registerAgent, agentInWorkspace, setPolicy, agentByKey, ingestEvents, workspaceOf } from "./repo.ts";
 import { requestAuthorization, spendApproved } from "./authz.ts";
-import { asSystem, bindWorkspace, withRequestContext } from "./db-context.ts";
+import { asSystem, bindWorkspace, lockWaited, withRequestContext } from "./db-context.ts";
 import { contextSignature, enableIsolation, loginCanEscalate, migrate, MIGRATIONS, postgres, RLS_TABLES, runtimeGrantsSql, type DB } from "./db.ts";
 import { HttpError } from "./http.ts";
 
@@ -660,5 +660,33 @@ test("RLS-18 the checkpoint through route() under the restricted login is the gl
   } finally {
     console.warn = saved; g.__tendDb = undefined; delete g.__tendCp;
     await owner.end().catch(() => {}); await w.close();
+  }
+});
+
+test("RLS-19 (SF-09, T-16) a security counter write started from a request whose lock budget is spent still waits the full timeout, and is not counted as a failed store", { skip }, async () => {
+  const { securityEvent, _settled, _testHooks } = await import("./security-events.ts");
+  const w = await world();
+  const u = new URL(URL_); u.pathname = `/${(await w.db.get<{ d: string }>("SELECT current_database() AS d"))!.d}`;
+  const holder = new pg.Client({ connectionString: u.toString() });
+  const lines: string[] = []; const sent: string[] = [];
+  try {
+    await holder.connect();
+    _testHooks({ sink: (l) => lines.push(l), deliver: async (a) => { sent.push(a.rule); }, store: w.db });
+    const t0 = Math.floor(Date.now() / 900_000) * 900_000 + 1_000;
+    await holder.query("BEGIN"); await holder.query("LOCK TABLE rate_limits IN SHARE MODE"); // counter writes wait for about 1.5 s
+    setTimeout(() => void holder.query("ROLLBACK"), 1_500);
+    await asTenant("wa", async () => {
+      lockWaited(3_000); // this request has spent its whole lock budget
+      for (let i = 0; i < 3; i++) securityEvent("mfa.failed", { account: "u_lt6" }, t0 + i);
+    });
+    await _settled();
+    assert.ok(!lines.some((l) => l.includes("counter.fallback")), "the shared counter was not given up on after 50 ms");
+    assert.equal((await asSystem(() => w.db.get<{ n: number }>("SELECT n FROM rate_limits WHERE key LIKE 'sec:mfa_failures|%'")))?.n, 3, "all three were counted in the shared store");
+    assert.deepEqual(sent, ["mfa_failures"]);
+  } finally {
+    _testHooks(null);
+    await holder.query("ROLLBACK").catch(() => {});
+    await holder.end().catch(() => {});
+    await w.close();
   }
 });
