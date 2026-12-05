@@ -470,8 +470,8 @@ test("RLS-13 session state left by injected SQL dies with its transaction (advis
     rt = await postgres(u.toString());
     await enableIsolation(rt, "unused_role_name");
     // injected into tenant A's requests, on every pooled connection: the event-order lock and the migration lock held at SESSION level,
-    // every later transaction read-only by default, and a 1 ms lock timeout
-    for (let i = 0; i < 8; i++) await asTenant("wa", () => rt!.tx((q) => q.exec("SELECT pg_advisory_lock(7311), pg_advisory_lock(7310); SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY; SET lock_timeout = 1")));
+    // every later transaction read-only by default, a 1 ms lock timeout, and a small work_mem (a session setting no request transaction sets itself)
+    await Promise.all(Array.from({ length: 4 }, () => asTenant("wa", () => rt!.tx((q) => q.exec("SELECT pg_advisory_lock(7311), pg_advisory_lock(7310); SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY; SET lock_timeout = 1; SET work_mem = '64kB'; SELECT pg_sleep(0.3)")))));
     const held = await admin.query(`SELECT count(*)::int AS n FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid WHERE l.locktype = 'advisory' AND a.usename = '${login}'`);
     assert.equal(held.rows[0].n, 0, "no advisory lock survives the transaction that took it");
     // tenant B's writes go through at once, on whichever connection
@@ -479,8 +479,9 @@ test("RLS-13 session state left by injected SQL dies with its transaction (advis
     const b = (await withRequestContext(() => asSystem(() => agentByKey(rt!, w.B.apiKey))))!;
     await Promise.all(Array.from({ length: 8 }, (_, i) => withRequestContext(async () => { bindWorkspace("wb"); await ingestEvents(rt!, b, [{ type: "task.started", data: { taskId: `t${i}`, title: "x" } }]); })));
     assert.ok(Date.now() - t0 < 3_000, `writes were not stalled (${Date.now() - t0} ms)`);
-    const settings = await asTenant("wa", () => rt!.tx((q) => q.get<{ ro: string; lt: string }>("SELECT current_setting('transaction_read_only') AS ro, current_setting('lock_timeout') AS lt")));
-    assert.deepEqual(settings, { ro: "off", lt: "0" }, "session defaults are back to normal for the next request");
+    // all four pooled connections at once (each held for a moment), so none can hide a leftover setting
+    const all = await Promise.all(Array.from({ length: 4 }, () => asTenant("wa", () => rt!.tx(async (q) => { const r = await q.get<{ ro: string; lt: string; wm: string }>("SELECT current_setting('transaction_read_only') AS ro, current_setting('lock_timeout') AS lt, current_setting('work_mem') AS wm"); await q.get("SELECT pg_sleep(0.3)"); return r; }))));
+    for (const settings of all) assert.deepEqual(settings, { ro: "off", lt: "3s", wm: (await admin.query("SHOW work_mem")).rows[0].work_mem }, "session defaults are back to normal for the next request: the injected 1 ms is gone and the request transaction's own 3 s lock timeout (db.ts LOCK_TIMEOUT_MS) applies");
     // the self-test: a runtime role that may rewrite the log (here a stray grant; pg_write_all_data works the same) is refused
     await owner.exec(`GRANT UPDATE ON events TO ${login}`);
     rt.isolation!.on = false;

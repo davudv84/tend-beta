@@ -80,6 +80,15 @@ provider point-in-time recovery, restore time at production size, a restore dril
 Recommended targets (to be confirmed by the operator): recovery point 24 hours or better (point-in-time recovery: minutes), recovery time
 4 hours. Run the drill at least quarterly and record the times.
 
+## A stuck event lock
+
+Every write that records an event takes one database lock shared by all workspaces. A request transaction waits for any lock at most 3 seconds
+(`LOCK_TIMEOUT_MS` in `src/server/db.ts`, and never more than half the statement limit). If a stuck holder keeps it longer, the waiting request is
+refused with HTTP 503 `database_busy` ("Nothing was done; do not act"), nothing is written, and on authorization, gateway and agent routes an
+`enforcement.error` event with reason `lock_timeout` is logged, so repeated refusals page. The 3 seconds are one budget per request: what an earlier transaction of the same request already waited for the lock is deducted, so chained transactions (an expiry sweep, then the write; the gateway's event-record retries) cannot add up. There is no retry of the refused request inside the server. Work that follows the gated step starts with a budget of its own: the gateway's outcome record after a tool ran, and after-response tasks. Not deducted: row-lock waits (each transaction can still wait up to its remaining budget per row lock, up to the statement limit) and event-lock waits inside `asSystem` (a copy of the context). The cost is more
+"do not act" answers while a holder is slow or stuck, and under bursts that queue longer than 3 seconds: an availability cost, not a safety one.
+Migrations keep their own 10 second lock wait.
+
 ## Audit checkpoints
 
 `npm run tend -- audit-verify` prints a checkpoint (`firstSeq:firstHash:headSeq:head`). Store it outside TEND (a ticket, a signed message, a
