@@ -158,7 +158,7 @@ test("the admin-route scan itself: a commented-out guard, work before the guard 
   assert.equal(guardProblems(good + "\nexport async function PUT() {}").length, 1, "an export that is not route()");
   const guarded = "export const POST = route(async (req) => {\n  await requireAdmin(req, await getDb());\n  return json({});\n});";
   assert.deepEqual(guardProblems("const wipe = async () => { await resetDemo(); };\nexport const DELETE = route(wipe);\n" + guarded).length > 0, true, "A: a named handler placed before a guarded one");
-  assert.equal(guardProblems('const seed = "seed/*";\nexport const DELETE = route(async (req) => {\n  return json({});\n});\nconst end = "*/";\n' + guarded.replace("export const POST", "export const POST")).length > 0, true, "B: /* inside a string hides a handler from the comment stripper");
+  assert.equal(guardProblems('const seed = "seed/*";\nexport const DELETE = route(async (req) => {\n  return json({});\n});\nconst end = "*/";\n' + guarded).length > 0, true, "B: /* inside a string hides a handler from the comment stripper");
   assert.equal(guardProblems(guarded + '\nconst ALL = "seed/*"; export const DELETE = route(async (req) => { await resetDemo(); return json({}); }); const GLOB = "*/seed"; void ALL; void GLOB;').length > 0, true, "B2: the same on one line");
   assert.equal(guardProblems("export const POST = route(async (req, _ctx?, _w = resetDemo()) => {\n  await requireAdmin(req, await getDb());\n  return json({});\n});").length > 0, true, "C: work in a parameter default");
 });
