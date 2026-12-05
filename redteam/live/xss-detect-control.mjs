@@ -9,8 +9,11 @@ import { PAYLOADS, browser, unsafeNodes } from "./xss-lib.mjs";
 const NONCE = "rtxcontrol";
 const CSP = `default-src 'self'; script-src 'self' 'nonce-${NONCE}' 'strict-dynamic'; style-src-attr 'unsafe-inline'`;
 // text = textContent; html = innerHTML; md = markdown links turned into <a href>; attr = the value built into a quoted attribute and the text.
+const MODES = ["text", "html", "md", "href", "attr"];
+// Everything placed in the inline script is escaped the same way: a "<" can never close the script (the nonce is fixed, so the CSP would not stop it).
+const js = (v) => JSON.stringify(v).replace(/</g, "\\u003c");
 const page = (value, mode) => `<!doctype html><html><body><main id="m"></main><script nonce="${NONCE}">
-const v = ${JSON.stringify(value).replace(/</g, "\\u003c")}, m = document.getElementById("m"), mode = ${JSON.stringify(mode)};
+const v = ${js(value)}, m = document.getElementById("m"), mode = ${js(mode)};
 if (mode === "text") m.textContent = v;
 else if (mode === "html") m.innerHTML = v;
 else if (mode === "md") m.innerHTML = v.replace(/</g, "&lt;").replace(/\\[([^\\]]+)\\]\\(([^)]+)\\)/g, '<a href="$2">$1</a>');
@@ -18,10 +21,11 @@ else if (mode === "href") m.innerHTML = '<a href="' + v + '">link</a>';
 else m.innerHTML = '<span title="' + v + '">' + v.replace(/</g, "&lt;") + '</span>';
 </script></body></html>`;
 const srv = createServer((req, res) => {
-  const u = new URL(req.url, "http://x"), f = u.searchParams.get("f");
-  if (!Object.hasOwn(PAYLOADS, f)) { res.writeHead(404); res.end(); return; }
+  // Only a known payload and a known mode are served; the mode written into the page is the list's own string, never the request's.
+  const u = new URL(req.url, "http://x"), f = u.searchParams.get("f"), mode = MODES.find((m) => m === u.searchParams.get("mode"));
+  if (!Object.hasOwn(PAYLOADS, f) || !mode) { res.writeHead(404); res.end(); return; }
   res.writeHead(200, { "content-type": "text/html", "content-security-policy": CSP });
-  res.end(page(PAYLOADS[f], u.searchParams.get("mode")));
+  res.end(page(PAYLOADS[f], mode));
 }).listen(0, "127.0.0.1");
 await new Promise((r) => srv.once("listening", r));
 const base = `http://127.0.0.1:${srv.address().port}/`;
