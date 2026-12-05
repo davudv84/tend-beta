@@ -33,7 +33,7 @@ Deployment targets (not secret, so **not** Sensitive; the deployment check compa
 | --- | --- |
 | `TEND_EXPECT_DB` | the database name, e.g. `tend_preview_fresh` |
 | `TEND_EXPECT_NEON_ENDPOINT` | the preview branch's endpoint id: Neon → Branches → the branch → Computes, `ep-…` |
-| `TEND_EXPECT_RUNTIME_USER` | the restricted login in `DATABASE_URL`, e.g. `tend_runtime` |
+| `TEND_EXPECT_RUNTIME_USER` | the restricted login in `DATABASE_URL`: the role created in step 1, e.g. `tend_app` (not `tend_runtime`, which is only the default name of the NOLOGIN role of owner-login mode) |
 | `TEND_EXPECT_MIGRATE_USER` | the owner in `DATABASE_MIGRATE_URL`, e.g. `neondb_owner` |
 | `TEND_PRODUCTION_NEON_ENDPOINT` | the **production** branch's endpoint id. A preview fails if any of its variables contains it |
 | `TEND_ALLOW_MIGRATIONS` | leave unset. Set `1` only to approve the migrations the check reports as pending, then remove it |
@@ -84,8 +84,30 @@ or beta deployment; unset, or anything but `1`, answers 404 for them.
 
 ## 5. Rollback
 
-Redeploy the previous Vercel deployment. Migrations are additive (new columns, tables, functions, policies); the previous code ignores them.
-Do not drop `tend_app` while any deployment uses it.
+**Rule: customer data is never served by e8678bb** (or any build without row-level security, two-step sign-in and key expiry). Rolling back to it is allowed only (1) before any pilot customer data, MFA enrolment, expiring key or invited member exists, or (2) with production **closed to all traffic** while it runs. After the first cut-over the rollback target is the previous hardened build with the same migrations, the same `tend_app`, `DATABASE_MIGRATE_URL` and `TEND_CONTEXT_KEY`, and no database change. At the first cut-over the previous deployment is e8678bb, which is not hardened. Redeploying it runs the OLD code:
+
+- The schema stays at the new version (the previous code ignores the new tables and columns, and keeps writing; the audit chain keeps verifying).
+- The old code cannot start on the restricted login (`tend_app`: `permission denied for schema public`) and has no `DATABASE_MIGRATE_URL`. It runs only with the **owner** login in `DATABASE_URL`, and the owner is not subject to row-level security: **no database tenant isolation**.
+- **No two-step sign-in**: an account with MFA signs in with its password alone.
+- **Expired agent keys are accepted again** (`key_expires_at` is ignored).
+- No roles (owner/admin/operator/viewer): members and viewers invited under the new release act with full rights. No per-workspace limits, no security alerts, no audit checkpoint line, no `database_busy` fail-closed answer.
+
+Every step here is an owner action (CLAUDE.md rule 3); switching `DATABASE_URL` to the owner login is a Vercel setting change that puts the schema owner's password into the runtime environment. Whether Vercel's rollback reuses the old deployment's own saved settings or the current ones is **not verified**: find out on a preview before relying on it.
+
+**Closing production.** TEND has no shutdown switch: `TEND_ADMIN=0` and `TEND_ACCOUNTS=0` stop neither agent keys nor existing sessions. Close production with a Vercel Firewall rule that denies all requests to the production domains. Vercel Deployment Protection alone does **not** close it: agents set up with `TEND_PROTECTION_BYPASS` send the `x-vercel-protection-bypass` header (`src/lib/connect-snippet.ts`) and pass. Closing must also rotate or remove the bypass secret, or use a firewall rule that ignores the header. Confirm the closure from outside: `/` and `/api/v1/authorizations`, with and without the header, must all be refused.
+
+**Before a migrating deploy** (the Neon restore point): close production; create a Neon branch from the production branch (current data) named `pre-<release>-<UTC time>` while it is closed; record the time and the audit `headSeq`; deploy with `TEND_ALLOW_MIGRATIONS=1`; run the checks below against the deployed URL; re-open; remove `TEND_ALLOW_MIGRATIONS`. "A Neon restore to the point taken before it" below means this branch. After a restore, serve from e8678bb only if the restored database passes rule (1) (owner-run counts); otherwise stay closed and fix forward.
+
+**After rolling forward from e8678bb** (whenever e8678bb served any traffic), before re-opening:
+- Rotate `TEND_ADMIN_TOKEN` (ends operator sessions).
+- **Account sessions made on e8678bb with a password alone stay valid for up to 7 days** (`USER_SESSION_TTL`), and the application cannot end all account sessions (`revokeAll` is per user). The owner must expire them on the production database, which is a production database operation needing the owner's explicit approval: `UPDATE operator_sessions SET revoked_at = (extract(epoch FROM now()) * 1000)::bigint WHERE revoked_at IS NULL;` (table `operator_sessions`, `revoked_at` is BIGINT milliseconds, as `src/server/session.ts` writes it).
+- Revoke every agent key issued or rotated in the rollback window (take its start and end from Vercel's deployment times) and re-issue keys that should have expired.
+- Review `auth_events` and the audit log for the window (sign-ins, members, policies, keys); check that accounts with two-step sign-in still have it, and tell users who enrolled.
+- **Rotate the owner password** (it served every request without row-level security). Order: rotate the password in Neon, **then** update `DATABASE_MIGRATE_URL` in Vercel, **then** redeploy, in the same closed window; otherwise the candidate cannot migrate or start. After the rotation an accidental instant rollback to e8678bb cannot connect: it fails closed. (Not verified: whether a Neon restore brings back the old password.)
+
+**Re-open only when**, against the **deployed** build and not locally (`/api/health` shows the expected commit sha and `schema: 26`; the deploy-check log of that deployment passed): an account with two-step sign-in needs the code, an expired key is refused, workspace A cannot read B, and `verifyAudit` is ok (`npm run security:live`, `scripts/hosted-check.mjs`, pointed at the deployed URL). `redteam/attacks.ts` uses an in-memory database and proves nothing about the deployment.
+
+Do not drop `tend_app` while any deployment uses it. The undo for a bad migration is a Neon restore to the point taken before it (it loses every write after that point), not a code rollback.
 
 ## Not covered
 

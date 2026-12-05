@@ -75,6 +75,7 @@ export const CHECK_ONLY_MARKER = new URL("../DEPLOY_CHECK_ONLY", import.meta.url
 export async function runDeployCheck(env = process.env, log = console.log, { checkOnly = existsSync(CHECK_ONLY_MARKER), connect = readOnly } = {}) {
   const t = checkTargets(env);
   const problems = [...t.problems], facts = [...t.facts], warnings = [];
+  let pending = 0; // migrations the owner probe found pending (checks that need the new schema are then left to start-up)
   if (t.enforced && !t.siteOnly) {
     // The secrets and security settings the server needs (the same rules as the local preflight), on the real values: lengths, formats and
     // distinctness only, never a value.
@@ -108,28 +109,29 @@ export async function runDeployCheck(env = process.env, log = console.log, { che
     const kid = createHash("sha256").update(key).digest("hex").slice(0, 16);
     const sign = (ws, sys, nonce) => ({ kid, mac: createHash("sha256").update(Buffer.concat([key, createHash("sha256").update(`${ws}|${sys}|${nonce}`, "utf8").digest()])).digest("hex") });
     // Each login is probed on its own, so one failing connection does not hide what the other finds.
-    let schema = false;
+    let schema = false, ownerRan = false;
     for (const [name, probe] of [
       ["DATABASE_URL", (all) => probeRuntime(all, t.targets)],
       ["DATABASE_MIGRATE_URL", (all) => probeOwner(all, t.targets, { allowMigrations: env.TEND_ALLOW_MIGRATIONS === "1", contextKid: kid })],
     ]) {
-      try { const r = await connect(name, env[name], probe); problems.push(...r.problems); facts.push(...r.facts); if (name === "DATABASE_URL") schema = !!r.schema; }
+      try { const r = await connect(name, env[name], probe); problems.push(...r.problems); facts.push(...r.facts); if (name === "DATABASE_URL") schema = !!r.schema; else { pending = r.pending ?? 0; ownerRan = true; } }
       catch (e) {
         problems.push(e.message);
         if (e.code === "3D000") problems.push(await missingDatabase(name, env[name], t.targets.db, connect));
       }
     }
+    if (ownerRan && !pending && env.TEND_ALLOW_MIGRATIONS === "1") warnings.push("TEND_ALLOW_MIGRATIONS=1 is set but no migration is pending: remove the approval (left on, a later release would migrate without a new approval)");
     // Isolation needs the schema and a clean runtime login; on an empty database it is the server's start-up self-test that proves it.
-    if (schema && !problems.length) {
+    if (schema && !problems.length && !pending) {
       try { const r = await connect("DATABASE_URL", env.DATABASE_URL, (all) => probeIsolation(all, sign)); problems.push(...r.problems); facts.push(...r.facts); }
       catch (e) { problems.push(`tenant isolation probe failed: ${e.code ?? "error"}`); }
-    } else if (!schema) facts.push("tenant isolation probe not run: no schema yet (the server's start-up self-test checks it after migrating)");
+    } else if (!schema || pending) facts.push(`tenant isolation probe not run: ${pending ? `${pending} migration(s) pending (the signing functions do not exist yet)` : "no schema yet"} (the server's start-up self-test checks it after migrating)`);
   } else if (t.enforced && !t.siteOnly) facts.push("database checks not run: the variables above must be fixed first (nothing was connected to)");
   log(`TEND deployment check (VERCEL_ENV=${t.vercelEnv}${env.VERCEL_GIT_COMMIT_REF ? `, branch ${env.VERCEL_GIT_COMMIT_REF}` : ""})`);
   for (const f of facts) log(`  info     ${f}`);
   for (const w of warnings) log(`  warning  ${w}`);
   for (const p of problems) log(`  BLOCKING ${p}`);
-  log(problems.length ? `${problems.length} blocking problem(s): stopping before deployment. Nothing was written to any database.` : t.enforced ? "Deployment check passed (read-only; nothing was written)." : "");
+  log(problems.length ? `${problems.length} blocking problem(s): stopping before deployment. Nothing was written to any database.` : t.enforced ? `Deployment check passed (read-only; nothing was written${pending ? `; post-migration checks deferred to start-up: ${pending} pending` : ""}).` : "");
   if (problems.length) return 1;
   if (t.enforced && checkOnly) {
     log("CHECK-ONLY build (DEPLOY_CHECK_ONLY is in this commit): all checks passed; stopping before `next build` on purpose. Nothing is deployed.");

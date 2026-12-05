@@ -418,3 +418,111 @@ test("DEPLOY-16 the probe's tenant and audit tables are the server's (RLS_TABLES
   assert.deepEqual([...CHECK_RLS_TABLES].sort(), [...RLS_TABLES].sort());
   for (const t of AUDIT_TABLES) assert.ok(TEND_TABLES.includes(t), t);
 });
+
+test("DEPLOY-17 a database still on an old schema: the schema checks that need the new tables are skipped, pending migrations are still reported, the isolation probe waits for the migrations", async () => {
+  const secrets = { TEND_CONTEXT_KEY: randomBytes(36).toString("base64url"), TEND_MFA_KEY: randomBytes(36).toString("base64url"), TEND_ADMIN_TOKEN: randomBytes(32).toString("hex"),
+    TEND_APP_URL: "https://tend-preview.example.app", TEND_DEMO: "0" };
+  const rows = {
+    runtime: [{ login: "tend_runtime", who: "tend_runtime", db: "tend_preview", sup: false, bypass: false, createrole: false, createdb: false, privileged: "", owns: false, createpublic: false, schema: true, keys: null, ro: "on" }],
+    owner: [{ login: "neondb_owner", db: "tend_preview", ro: "on", history: true, meta: true, owns: true }],
+    rights: [{ dbowner: "neondb_owner", ownsdb: true, schemaowner: "pg_database_owner", createpublic: true, usagepublic: true, grantusage: true, plpgsql: true, sqllang: true,
+      nofunctions: "", version: 170000, foreigntables: "", foreignfunctions: "", existing: "agents" }],
+    grants: [{ noaccess: "agents", auditwrite: "", historywrite: false, temp: false }],
+  };
+  // Like the real database at migration 15: the post-migration queries (tend_context_keys, policies) would fail there, so they throw here.
+  const connect = async <T>(name: string, _url: string | undefined, fn: (all: (sql: string) => Promise<Record<string, unknown>[]>) => Promise<T>) =>
+    fn(async (sql) => {
+      if (/FROM tend_context_keys|AS notowned|FROM pg_policies WHERE|tend_ctx_valid\(\) AS/.test(sql)) throw Object.assign(new Error("relation does not exist"), { code: "42P01" });
+      return /schema_migrations ORDER BY/.test(sql) ? Array.from({ length: 15 }, (_, i) => ({ version: i + 1 })) : /pg_get_userbyid\(d\.datdba\)/.test(sql) ? rows.rights
+        : /AS noaccess/.test(sql) ? rows.grants : name === "DATABASE_URL" ? rows.runtime : rows.owner;
+    });
+  const out: string[] = [];
+  // approved: passes, says what it skipped and why, and does not try the isolation probe
+  assert.equal(await runDeployCheck({ ...good, ...secrets, TEND_ALLOW_MIGRATIONS: "1" }, (l: string) => out.push(l), { checkOnly: false, connect }), 0, out.join("\n"));
+  assert.ok(out.some((l) => /schema checks \(context keys, RLS, policies\) not run: 11 pending migration/.test(l)), out.join("\n"));
+  assert.ok(out.some((l) => /tenant isolation probe not run: 11 migration\(s\) pending/.test(l)), out.join("\n"));
+  assert.ok(out.some((l) => /schema version 15, release expects 26, pending migrations 11 \(approved/.test(l)), out.join("\n"));
+  assert.ok(out.some((l) => /^Deployment check passed \(read-only; nothing was written; post-migration checks deferred to start-up: 11 pending\)\.$/.test(l)), out.join("\n"));
+  assert.ok(!out.some((l) => /remove the approval/.test(l)), "the approval is in use: no warning");
+  // not approved: still blocked, naming the pending migrations
+  out.length = 0;
+  assert.equal(await runDeployCheck({ ...good, ...secrets }, (l: string) => out.push(l), { checkOnly: false, connect }), 1);
+  assert.ok(out.some((l) => /BLOCKING 11 migration\(s\) would run \(versions 16–26\) and this deployment has no approval/.test(l)), out.join("\n"));
+  assert.ok(!out.some((l) => /relation|42P01|probe failed/.test(l)), out.join("\n"));
+});
+
+test("DEPLOY-PG-OLD probeOwner on a real database at migration 15 does not fail: pending migrations are reported (blocking without approval), and once migrated every schema check runs, a disabled RLS included", { skip }, async () => {
+  const host = new URL(URL_).hostname;
+  if (!["127.0.0.1", "localhost", "::1", "[::1]"].includes(host)) throw new Error("TEND_TEST_DATABASE_URL must point at this machine");
+  const admin = new pg.Client({ connectionString: URL_ });
+  const tag = randomBytes(4).toString("hex"), name = `tend_do_${tag}`, owner = `tend_doo_${tag}`, login = `tend_dor_${tag}`;
+  const urlFor = (user: string) => { const u = new URL(URL_); u.username = user; u.password = ROLE_PW; u.pathname = `/${name}`; return u.toString(); };
+  const targets = { db: name, runtimeUser: login, migrateUser: owner };
+  const asOwner = async (sql: string, ...p: unknown[]) => { const c = new pg.Client({ connectionString: urlFor(owner) }); await c.connect(); try { await c.query(sql, p); } finally { await c.end(); } };
+  try {
+    await admin.connect();
+    await admin.query(`CREATE ROLE ${owner} LOGIN PASSWORD '${ROLE_PW}' NOSUPERUSER CREATEDB CREATEROLE NOBYPASSRLS`);
+    await admin.query(`CREATE DATABASE ${name} OWNER ${owner}`);
+    await admin.query(`CREATE ROLE ${login} LOGIN PASSWORD '${ROLE_PW}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`);
+    await admin.query(`GRANT CONNECT ON DATABASE ${name} TO ${login}`);
+    const inDb = new pg.Client({ connectionString: urlFor(owner) });
+    await inDb.connect();
+    try { // the schema production has today: migrations 1-15, as the old release applied them
+      await inDb.query("REVOKE CREATE ON SCHEMA public FROM PUBLIC");
+      await inDb.query("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at BIGINT NOT NULL)");
+      for (const [i, sql] of MIGRATIONS.slice(0, 15).entries()) { await inDb.query(sql); await inDb.query("INSERT INTO schema_migrations VALUES ($1, 0)", [i + 1]); }
+    } finally { await inDb.end(); }
+    const left = MIGRATIONS.length - 15;
+    const refused = await readOnly(urlFor(owner), (all) => probeOwner(all, targets));
+    assert.equal(refused.version, 15); assert.equal(refused.pending, left);
+    assert.ok(refused.problems.some((p) => new RegExp(`^${left} migration\\(s\\) would run \\(versions 16–26\\) and this deployment has no approval`).test(p)), refused.problems.join(" | "));
+    const approved = await readOnly(urlFor(owner), (all) => probeOwner(all, targets, { allowMigrations: true }));
+    assert.deepEqual(approved.problems, [], approved.facts.join(" | "));
+    assert.equal(approved.pending, left);
+    assert.ok(approved.facts.some((f) => /schema checks .* not run: 11 pending migration/.test(f)), approved.facts.join(" | "));
+    assert.ok(!approved.facts.some((f) => /^schema: /.test(f)), "no post-migration facts on an old schema");
+    const rt = await readOnly(urlFor(login), (all) => probeRuntime(all, targets));
+    assert.deepEqual(rt.problems, [], rt.facts.join(" | "));
+    // after the migrations every schema check is back, and a table with RLS off is still caught
+    const ownerDb = await postgres(urlFor(owner));
+    try { await migrate(ownerDb); await ownerDb.exec(runtimeGrantsSql(login)); } finally { await ownerDb.close(); }
+    const done = await readOnly(urlFor(owner), (all) => probeOwner(all, targets));
+    assert.deepEqual(done.problems, []); assert.equal(done.pending, 0);
+    assert.ok(done.facts.some((f) => /^schema: \d+ tables, all owned by .* RLS on 18\/18 tenant tables, 18 policies/.test(f)), done.facts.join(" | "));
+    await asOwner("ALTER TABLE agents DISABLE ROW LEVEL SECURITY");
+    assert.ok((await readOnly(urlFor(owner), (all) => probeOwner(all, targets))).problems.some((p) => /row-level security is off on: agents/.test(p)));
+  } finally {
+    await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`).catch(() => {});
+    for (const r of [login, owner]) await admin.query(`DROP ROLE IF EXISTS ${r}`).catch(() => {});
+    await admin.end().catch(() => {});
+  }
+});
+
+test("DEPLOY-18 TEND_ALLOW_MIGRATIONS=1 with nothing pending is a warning (the approval was left on), and says nothing about deferral", async () => {
+  const secrets = { TEND_CONTEXT_KEY: randomBytes(36).toString("base64url"), TEND_MFA_KEY: randomBytes(36).toString("base64url"), TEND_ADMIN_TOKEN: randomBytes(32).toString("hex"),
+    TEND_APP_URL: "https://tend-preview.example.app", TEND_DEMO: "0" };
+  const rows: Record<string, Record<string, unknown>[]> = {
+    runtime: [{ login: "tend_runtime", who: "tend_runtime", db: "tend_preview", sup: false, bypass: false, createrole: false, createdb: false, privileged: "", owns: false, createpublic: false, schema: true, keys: false, ro: "on" }],
+    owner: [{ login: "neondb_owner", db: "tend_preview", ro: "on", history: true, meta: true, owns: true }],
+    versions: Array.from({ length: SCHEMA_VERSION }, (_, i) => ({ version: i + 1 })),
+    rights: [{ dbowner: "neondb_owner", ownsdb: true, schemaowner: "pg_database_owner", createpublic: true, usagepublic: true, grantusage: true, plpgsql: true, sqllang: true,
+      nofunctions: "", version: 170000, foreigntables: "", foreignfunctions: "", existing: "agents" }],
+    grants: [{ noaccess: "", auditwrite: "", historywrite: false, temp: false }],
+    schema: [{ notowned: "", tables: 22, norls: "", nopolicy: "", policies: 18, keys: 1, ourkey: true }],
+    policies: [{ t: "agents", n: "tenant", q: "(( SELECT tend_ctx_system() AS tend_ctx_system) OR (workspace_id = x))", w: "(( SELECT tend_ctx_system() AS tend_ctx_system) OR (workspace_id = x))" }],
+  };
+  let ctx: Record<string, unknown>[] = [];
+  const refill = () => { ctx = [{ valid: false, sys: false, ws: null }, { valid: false, sys: false, ws: null }, { valid: true, sys: false, ws: "probe_ws" }]; };
+  const connect = async <T>(name: string, _url: string | undefined, fn: (all: (sql: string) => Promise<Record<string, unknown>[]>) => Promise<T>) =>
+    fn(async (sql) => (/schema_migrations ORDER BY/.test(sql) ? rows.versions : /pg_get_userbyid\(d\.datdba\)/.test(sql) ? rows.rights
+      : /AS noaccess/.test(sql) ? rows.grants : /AS notowned/.test(sql) ? rows.schema : /FROM pg_policies WHERE/.test(sql) ? rows.policies
+      : /AS nonce/.test(sql) ? [{ nonce: "123.456" }] : /set_config/.test(sql) ? [{}] : /tend_ctx_valid\(\) AS valid/.test(sql) ? [ctx.shift()!]
+      : name === "DATABASE_URL" ? rows.runtime : rows.owner));
+  const out: string[] = []; refill();
+  assert.equal(await runDeployCheck({ ...good, ...secrets, TEND_ALLOW_MIGRATIONS: "1" }, (l: string) => out.push(l), { checkOnly: false, connect }), 0, out.join("\n"));
+  assert.ok(out.some((l) => /^  warning  TEND_ALLOW_MIGRATIONS=1 is set but no migration is pending: remove the approval/.test(l)), out.join("\n"));
+  assert.ok(out.some((l) => /^Deployment check passed \(read-only; nothing was written\)\.$/.test(l)), out.join("\n"));
+  out.length = 0; refill();
+  assert.equal(await runDeployCheck({ ...good, ...secrets }, (l: string) => out.push(l), { checkOnly: false, connect }), 0);
+  assert.ok(!out.some((l) => /remove the approval/.test(l)), "no flag, no warning");
+});
