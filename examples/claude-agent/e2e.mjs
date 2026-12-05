@@ -70,11 +70,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 
   // Operator session, as someone signing in at /operator would get.
   const headers = { "Content-Type": "application/json", Origin: TEND_URL };
-  const signIn = await fetch(`${TEND_URL}/api/operator/session`, { method: "POST", headers, body: JSON.stringify({ token: TEND_ADMIN_TOKEN }) });
+  const signIn = await fetch(`${TEND_URL}/api/operator/session`, { method: "POST", headers, body: JSON.stringify({ token: TEND_ADMIN_TOKEN }), redirect: "error" });
   if (!signIn.ok) throw new Error(`Operator sign-in failed: ${signIn.status}`);
   const op = { ...headers, Cookie: signIn.headers.get("set-cookie").split(";")[0] };
   const operator = async (path, body) => {
-    const res = await fetch(TEND_URL + path, { method: body ? "POST" : "GET", headers: op, body: body && JSON.stringify(body) });
+    const res = await fetch(TEND_URL + path, { method: body ? "POST" : "GET", headers: op, body: body && JSON.stringify(body), redirect: "error" });
     const data = await res.json();
     if (!res.ok) throw new Error(`Tend ${res.status} ${data.error}: ${data.message}`);
     return data;

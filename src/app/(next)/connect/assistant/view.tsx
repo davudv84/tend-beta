@@ -16,6 +16,7 @@ import type { Provider } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { BackLink, Page, PageSkeleton } from "@/ui/page";
 import { buttonClass } from "@/ui/primitives";
+import { useCan } from "@/ui/use-can";
 
 type StepKey = "choose" | "connect" | "verify" | "active";
 const STEPS: StepKey[] = ["choose", "connect", "verify", "active"];
@@ -40,7 +41,7 @@ export default function View() {
   const t = useT();
   const status = useStore((s) => s.status);
   const ready = useStore((s) => s.ready);
-  const canAct = useStore((s) => !!s.viewer?.canAct);
+  const canAct = useCan("manage");
   const asked = useSearchParams().get("for");
   if (status === "signin") return <Page><SignIn compact /></Page>;
   if (!ready) return <PageSkeleton label={t.home.loading} />;

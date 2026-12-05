@@ -25,6 +25,7 @@ const EXPECTED: Record<string, keyof typeof GUARD> = {
   "account/invitation:POST": "account",
   "account/mfa:GET": "operator",
   "account/mfa:POST": "operator",
+  "v1/audit:GET": "operator",
   "v1/members:GET": "operator",
   "v1/members:POST": "operator",
   "v1/members/[id]:PATCH": "operator",
@@ -118,7 +119,7 @@ test("every API handler is classified, and calls the guard its class requires", 
 const NEED: Record<string, string> = {
   "operator/sessions:GET": "self", "operator/sessions:DELETE": "self",
   "account/mfa:GET": "self", "account/mfa:POST": "self",
-  "v1/members:GET": "view", "v1/members:POST": "members", "v1/members/[id]:PATCH": "members", "v1/members/[id]:DELETE": "members",
+  "v1/audit:GET": "manage", "v1/members:GET": "view", "v1/members:POST": "members", "v1/members/[id]:PATCH": "members", "v1/members/[id]:DELETE": "members",
   "v1/agents:POST": "manage", "v1/agents/[id]/verification:GET": "operate", "v1/agents/[id]/verification:POST": "operate",
   "v1/agents/[id]/policy:GET": "view", "v1/agents/[id]/policy:POST": "manage", "v1/agents/[id]/check-in-requests:POST": "operate",
   "v1/agents/[id]/control:POST": "operate", "v1/agents/[id]/keys:POST": "manage", "v1/agents/[id]/keys:DELETE": "manage",
@@ -135,6 +136,12 @@ test("every operator route requires exactly its workspace role, and every call t
     if (EXPECTED[h.key] === "operator") assert.deepEqual([...new Set(needs)], [NEED[h.key]], `${h.key} requires ${NEED[h.key]}`);
   }
   assert.deepEqual(Object.keys(NEED).sort(), Object.keys(EXPECTED).filter((k) => EXPECTED[k] === "operator").sort());
+});
+
+test("SF-16: the review route checks the role needed to grant a permission before it decides", () => {
+  const h = handlers().find((x) => x.key === "v1/reviews/[id]:POST")!;
+  assert.ok(h.body.indexOf("authorizeDecision(db, id, body?.status, role)") > 0, "authorizeDecision must be called with the session role");
+  assert.ok(h.body.indexOf("authorizeDecision(") < h.body.indexOf("await decide("), "and before decide");
 });
 
 test("operator routes never take an agent key as authority, and agent routes never take an operator session", () => {

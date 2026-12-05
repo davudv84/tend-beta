@@ -9,6 +9,7 @@
 // They fail when a URL points at another database, another Neon branch (each branch has its own compute endpoint, the ep-… id that starts the
 // host name; Neon Console → Branches → the branch → Computes) or logs in as another role, so a preview cannot be checked against the wrong database.
 import { readFileSync } from "node:fs";
+import { adminTokenProblem } from "../src/server/admin-token-rule.mjs";
 
 export function checkProductionConfig(env, expect = {}) {
   const problems = [], warnings = [];
@@ -34,8 +35,14 @@ export function checkProductionConfig(env, expect = {}) {
   need(!/^(off|0)$/i.test(env.TEND_DB_ISOLATION ?? ""), "TEND_DB_ISOLATION must not be off");
   need(!/^(off|0)$/i.test(env.TEND_DB_STRICT ?? ""), "TEND_DB_STRICT must not be off in production");
   const admin = env.TEND_ADMIN_TOKEN ?? "";
-  need(env.TEND_ADMIN === "0" || (admin.length >= 32 && new Set(admin).size >= 10), "TEND_ADMIN_TOKEN must be at least 32 random characters (or TEND_ADMIN=0)");
+  // The server's own rule (src/server/admin-token-rule.mjs): a token that passes here must not disable operator sign-in at start-up.
+  const adminProblem = adminTokenProblem(admin, true);
+  need(env.TEND_ADMIN === "0" || !adminProblem, `TEND_ADMIN_TOKEN must be at least 32 random characters with real variety (${adminProblem}) (or TEND_ADMIN=0)`);
   need(/^https:\/\/[^\s/]+$/.test(env.TEND_APP_URL ?? ""), "TEND_APP_URL must be the https:// origin of the deployment");
+  // Settings that must never reach a customer deployment (docs/deployment-checklist.md section 3). expect.preview: a Vercel preview keeps TEND_DEMO a warning (deploy-check.mjs).
+  need(env.TEND_EXPERIMENTAL !== "1", "TEND_EXPERIMENTAL=1 must not be set: it publishes the demo-only pages (Sanctuary, Labs, prototype)");
+  need(!/^(report|off)$/.test(env.TEND_CSP ?? ""), "TEND_CSP must be unset (enforce): report sends the policy report-only and off sends none, so an injected script would run");
+  need(!!expect.preview || env.TEND_DEMO === "0", "TEND_DEMO must be 0 in production: the demo writes simulated events into the shared audit chain");
   warn((env.TEND_MFA_KEY ?? "").length >= 32, "TEND_MFA_KEY is not set: accounts cannot turn on two-step sign-in");
   warn(!env.TEND_ALERT_WEBHOOK_URL || /^https:\/\//.test(env.TEND_ALERT_WEBHOOK_URL), "TEND_ALERT_WEBHOOK_URL must be https (it is ignored otherwise)");
   warn(!!env.TEND_ALERT_WEBHOOK_URL, "TEND_ALERT_WEBHOOK_URL is not set: alerts only reach the log");

@@ -59,18 +59,23 @@ const argsTextOf = (r: AuthRequest, primary?: string) => {
   const exact = primary ? (r.args[primary] as string) : "";
   const size = exact.split("\n").length > 1 || exact.length > 300 ? [`${primary} (the exact text above): ${exact.split("\n").length} lines, ${exact.length} characters in all`] : [];
   if (!rows.length && !size.length) return {};
+  let cut = rows.length > VISIBLE_LIMIT.entries; // SF-15: the event says it too (argsTruncated), not only the text, so a screen can label it
   const line = ([k, v]: [string, unknown]) => {
     // A value an adapter replaced by its hash and length (MCP proxy, long values): the person cannot read it, and is told so rather than shown a hash as if it were content.
-    if (v && typeof v === "object" && !Array.isArray(v) && typeof (v as { sha256?: unknown }).sha256 === "string" && Object.keys(v).every((x) => x === "sha256" || x === "length"))
+    if (v && typeof v === "object" && !Array.isArray(v) && typeof (v as { sha256?: unknown }).sha256 === "string" && Object.keys(v).every((x) => x === "sha256" || x === "length")) {
+      cut = true;
       return `${visible(k)}: ⚠ NOT SHOWN IN FULL: ${(v as { length?: unknown }).length ?? "many"} characters, fingerprint ${String((v as { sha256: string }).sha256).slice(0, 12)}… The approval covers exactly this content.`;
+    }
     const raw = typeof v === "string" ? v : JSON.stringify(v) ?? String(v);
     const shown = visible(raw);
+    if (shown.length > VISIBLE_LIMIT.value) cut = true;
     const warn = mixesAlphabets(raw) || mixesAlphabets(k) ? " ⚠ mixes alphabets in one word (look-alike letters)" : "";
     return `${visible(k)}: ${shown.length > VISIBLE_LIMIT.value ? `${shown.slice(0, VISIBLE_LIMIT.value)}… (${raw.length} characters in all)` : shown}${warn}`;
   };
   let text = [...size, ...rows.slice(0, VISIBLE_LIMIT.entries).map(line)].join("\n");
   if (rows.length > VISIBLE_LIMIT.entries) text += `\n… and ${rows.length - VISIBLE_LIMIT.entries} more arguments`;
-  return { argsText: text.length > VISIBLE_LIMIT.total ? `${text.slice(0, VISIBLE_LIMIT.total)}…` : text };
+  if (text.length > VISIBLE_LIMIT.total) cut = true;
+  return { argsText: text.length > VISIBLE_LIMIT.total ? `${text.slice(0, VISIBLE_LIMIT.total)}…` : text, ...(cut && { argsTruncated: true }) };
 };
 const exactKey = (r: AuthRequest) => ["command", "path", "url"].find((k) => typeof r.args?.[k] === "string" && (r.args[k] as string).length > 0);
 const bound = (r: Pick<AuthRequest, "tool" | "action" | "resource" | "detail">) => ({ tool: r.tool, action: r.action, ...(r.resource && { resource: r.resource }), ...(r.detail && { detail: r.detail }) });
@@ -123,7 +128,7 @@ export async function sweepExpired(db: DB, now: number) {
 /** Asks to do something sensitive. Denials are stored too (they are part of the audit trail) and answered with 403. */
 export async function requestAuthorization(db: DB, agent: Agent, body: unknown, idemKey: string | null, now = Date.now(), { spend = false } = {}) {
   const parsed = parseAuthRequest(body);
-  if (!parsed.ok) throw new HttpError(422, "invalid_request", "The authorization request did not validate.", { errors: parsed.errors });
+  if (!parsed.ok) throw new HttpError(parsed.code ? 400 : 422, parsed.code ?? "invalid_request", "The authorization request did not validate.", { errors: parsed.errors });
   if (idemKey !== null && !ID.test(idemKey)) throw new HttpError(422, "invalid_idempotency_key", "Idempotency-Key must be 1–64 characters of letters, digits, _ . : -");
   const r = parsed.request, fp = fingerprint(agent.id, r);
   await sweepExpired(db, now); // committed on its own: the checks below may throw and roll their transaction back
@@ -209,7 +214,7 @@ export async function consumeAuthorization(db: DB, agent: Agent, id: string, bod
   const { token, ...rest } = body as Record<string, unknown>;
   if (typeof token !== "string" || !TOKEN.test(token)) throw new HttpError(403, "invalid_token", "The authorization token is missing or malformed.");
   const parsed = parseAuthRequest(rest);
-  if (!parsed.ok) throw new HttpError(422, "invalid_request", "The execution parameters did not validate.", { errors: parsed.errors });
+  if (!parsed.ok) throw new HttpError(parsed.code ? 400 : 422, parsed.code ?? "invalid_request", "The execution parameters did not validate.", { errors: parsed.errors });
   const th = hashKey(token), fp = fingerprint(agent.id, parsed.request);
 
   const out = await db.tx(async (q): Promise<{ row: Row } | { err: HttpError }> => {
@@ -264,7 +269,7 @@ export async function consumeAuthorization(db: DB, agent: Agent, id: string, bod
  */
 export async function spendApproved(db: DB, agent: Agent, id: string, body: unknown, now = Date.now()) {
   const parsed = parseAuthRequest(body);
-  if (!parsed.ok) throw new HttpError(422, "invalid_request", "The execution parameters did not validate.", { errors: parsed.errors });
+  if (!parsed.ok) throw new HttpError(parsed.code ? 400 : 422, parsed.code ?? "invalid_request", "The execution parameters did not validate.", { errors: parsed.errors });
   const fp = fingerprint(agent.id, parsed.request);
   const out = await db.tx(async (q): Promise<{ row: Row } | { err: HttpError }> => {
     await q.lockEvents();

@@ -162,3 +162,22 @@ test("PostgreSQL, two tenants at once: overlapping spends from both agents each 
     await close();
   }
 });
+
+test("PostgreSQL, two tenants: the audit export returns only the caller's rows, each recomputes, and prevHash crosses the other tenant's rows", { skip }, async () => {
+  const { db, close } = await tempDb();
+  try {
+    const { exportWorkspaceAudit, recomputeHash } = await import("./audit-chain.ts");
+    const { withRequestContext, bindWorkspace } = await import("./db-context.ts");
+    const a = await tenant(db, "a@example.com"), b = await tenant(db, "b@example.com");
+    for (let i = 0; i < 3; i++) for (const t of [a, b]) await requestAuthorization(db, t.agent, { ...REQ, resource: `r${i}` }, null);
+    const exp = (t: typeof a) => withRequestContext(async () => { bindWorkspace(t.workspace); return exportWorkspaceAudit(db, t.workspace, 0, 500); });
+    const [ea, eb] = [await exp(a), await exp(b)];
+    assert.ok(ea.rows.length > 3 && eb.rows.length > 3);
+    assert.ok(ea.rows.every((r) => r.agentId === a.agentId) && eb.rows.every((r) => r.agentId === b.agentId));
+    for (const r of [...ea.rows, ...eb.rows]) assert.equal(r.hash, recomputeHash(r.prevHash, { seq: r.seq, id: r.id, agent_id: r.agentId, type: r.type, at: r.at, actor: r.actor, data: r.data }, r.chain), `row #${r.seq}`);
+    const gap = ea.rows.find((r, i) => i > 0 && r.seq !== ea.rows[i - 1].seq + 1)!;
+    assert.equal(gap.prevHash, eb.rows.find((x) => x.seq === gap.seq - 1)!.hash, "prevHash is read across tenants, as a bare hash");
+  } finally {
+    await close();
+  }
+});

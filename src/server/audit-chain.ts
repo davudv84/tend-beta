@@ -13,6 +13,7 @@
 // it back as `expected`: a moved/altered anchor, a cut prefix, or any rewrite up to the kept head no longer matches what you kept.
 import { createHash } from "node:crypto";
 import { meta, type Q } from "./db.ts";
+import { asSystem } from "./db-context.ts";
 
 interface Row { seq: number; id: string; agent_id: string; type: string; at: number; actor: string; data: string; hash: string | null }
 
@@ -21,6 +22,43 @@ const sha = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
 const chainHash = (prev: string | null, r: Row, v2: boolean) =>
   sha(v2 ? `${prev ?? ""}|${r.seq}|${r.id}|${r.agent_id}|${r.type}|${r.at}|${r.actor}|${r.data}`
         : `${prev ?? ""}|${r.id}|${r.agent_id}|${r.type}|${r.at}|${r.actor}|${r.data}`);
+/** The chain hash of a row, for a customer recomputing it from the export (`prev` is the exported `prevHash`; `v` the exported `chain`). */
+export const recomputeHash = (prev: string | null, r: Omit<Row, "hash">, v: 1 | 2) => chainHash(prev, r as Row, v === 2);
+
+export interface ExportRow { seq: number; id: string; agentId: string; type: string; at: number; actor: string; data: string; hash: string | null; prevHash: string | null; chain: 1 | 2 }
+export interface WorkspaceExport { rows: ExportRow[]; next: number | null; head: { seq: number; hash: string } | null }
+
+/**
+ * One page of a workspace's own events with what is needed to recompute each row's hash (`recomputeHash`). What this proves and what it does
+ * not (docs/audit.md, "Customer export"): little, on its own.
+ *  - Per row: sha256 over `prevHash`, the row's own fields and (chain 2) its seq must equal `hash`. That catches only an edit that did not also
+ *    recompute the hash, or one whose next row is the customer's own. A database owner who edits one row and recomputes only its hash, where the
+ *    next row belongs to another workspace, passes every customer-side check; only verifyAudit (the whole chain) catches it (test AUD-X3).
+ *  - `head` (newest event) is a checkpoint for that one row, not for the rows before it.
+ *  - NOT proven: continuity. The chain runs through every workspace's events, so `prevHash` of one of your rows is usually another
+ *    workspace's row hash, which you cannot see. Customers rely on the platform's whole-chain check until the signed checkpoint (T-15) exists.
+ *  - Legacy rows without a hash, and rows whose predecessor was pruned, fail the recompute without any tampering.
+ * `prevHash` is read across workspaces (asSystem) as a bare hash of the preceding row, nothing else of it. The rows themselves are read under
+ * the caller's workspace, twice constrained (the row-level policy and the explicit filter below).
+ */
+export async function exportWorkspaceAudit(q: Q, workspace: string, after: number, limit: number): Promise<WorkspaceExport> {
+  const raw = await q.all<Row>(
+    "SELECT e.seq, e.id, e.agent_id, e.type, e.at, e.actor, e.data, e.hash FROM events e WHERE e.agent_id IN (SELECT a.id FROM agents a WHERE a.workspace_id = ?) AND e.seq > ? ORDER BY e.seq LIMIT ?",
+    workspace, after, limit);
+  const boundary = Number((await meta.get(q, "events.chain.v2_after")) ?? 0);
+  const prevs = new Map<number, string | null>();
+  if (raw.length) {
+    const seqs = raw.map((r) => Number(r.seq));
+    const found = await asSystem(() => q.all<{ seq: number; prev: string | null }>(
+      `SELECT r.seq, (SELECT p.hash FROM events p WHERE p.seq < r.seq ORDER BY p.seq DESC LIMIT 1) AS prev FROM events r WHERE r.seq IN (${seqs.map(() => "?").join(",")})`, ...seqs));
+    for (const f of found) prevs.set(Number(f.seq), f.prev);
+  }
+  const rows = raw.map((r): ExportRow => ({ seq: Number(r.seq), id: r.id, agentId: r.agent_id, type: r.type, at: Number(r.at), actor: r.actor, data: r.data, hash: r.hash, prevHash: prevs.get(Number(r.seq)) ?? null, chain: Number(r.seq) > boundary ? 2 : 1 }));
+  const last = await q.get<{ seq: number; hash: string }>(
+    "SELECT e.seq, e.hash FROM events e WHERE e.agent_id IN (SELECT a.id FROM agents a WHERE a.workspace_id = ?) AND e.hash IS NOT NULL ORDER BY e.seq DESC LIMIT 1", workspace);
+  return { rows, next: rows.length === limit ? rows[rows.length - 1].seq : null, head: last ? { seq: Number(last.seq), hash: last.hash } : null };
+}
+
 /** A predecessor-independent fingerprint of a row's own content, so the anchor can be pinned and checked even though its prev is gone. */
 export const contentHash = (r: Pick<Row, "seq" | "id" | "agent_id" | "type" | "at" | "actor" | "data">) =>
   sha(`${r.seq}|${r.id}|${r.agent_id}|${r.type}|${r.at}|${r.actor}|${r.data}`);
@@ -80,4 +118,24 @@ export async function verifyAudit(q: Q, batch = 2_000, expected?: Checkpoint): P
     if (at.hash !== expected.head) return { ok: false, checked, firstChained, brokenAt: expected.headSeq, reason: "the history up to your checkpoint was rewritten (head hash differs)" };
   }
   return { ok: true, checked, firstChained, firstHash, head, headSeq, gaps };
+}
+
+const HOUR = 3_600_000;
+const cp = globalThis as { __tendCp?: { due: number; seq: number; tried: number } };
+/**
+ * Writes the checkpoint to the log stream (a log drain keeps it where the database owner cannot rewrite it): one line, at most once an hour per
+ * instance and only when events were written since the last one (after an attempt that wrote no line, whether it failed, found no events or no
+ * new ones, the next attempt waits a minute: a new instance on an empty chain writes its line soon, and nothing is retried on every request). Reads two rows by primary key (no walk): the oldest and the newest chained event.
+ * Needs a cross-workspace read: the caller runs it in asSystem. Copy the values into `audit-verify --checkpoint "firstSeq:firstHash:headSeq:head"`.
+ */
+export async function logCheckpoint(q: Q, now = Date.now(), out: (line: string) => void = console.warn) {
+  const st = (cp.__tendCp ??= { due: 0, seq: 0, tried: 0 });
+  if (now < st.due) return;
+  st.due = now + 60_000;
+  const first = await q.get<Row>("SELECT seq, id, agent_id, type, at, actor, data, hash FROM events WHERE hash IS NOT NULL ORDER BY seq LIMIT 1");
+  const head = await q.get<{ seq: number; hash: string }>("SELECT seq, hash FROM events WHERE hash IS NOT NULL ORDER BY seq DESC LIMIT 1");
+  if (!first || !head || Number(head.seq) === st.seq) return;
+  st.seq = Number(head.seq);
+  st.due = now + HOUR;
+  out(JSON.stringify({ tend: "audit.checkpoint", firstSeq: Number(first.seq), firstHash: contentHash({ ...first, seq: Number(first.seq) }), headSeq: st.seq, head: head.hash, at: now }));
 }

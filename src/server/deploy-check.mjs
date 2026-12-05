@@ -234,7 +234,10 @@ export async function probeOwner(all, targets, { allowMigrations = false, expect
     facts.push(`owner rights: owns database ${c.ownsdb} (owner ${c.dbowner}), CREATE in public ${c.createpublic} (schema owner ${c.schemaowner}), may grant USAGE on public ${c.grantusage}, languages plpgsql ${c.plpgsql} / sql ${c.sqllang}, built-ins ${c.nofunctions ? `missing ${c.nofunctions}` : "all executable"}, PostgreSQL ${c.version}, conflicting objects ${c.foreigntables || c.foreignfunctions || (!applied.length && c.existing) || "none"}`);
   }
   // Only for the real owner: another login cannot read tend_context_keys (that is the point), and was already reported above.
-  if (applied.length && r.owns === true) {
+  // And only on a complete schema: these checks (context keys, RLS, policies) describe the state AFTER the migrations; on an older schema
+  // tend_context_keys (migration 20) does not exist yet and the query would throw. Start-up re-checks them after migrating (db.ts enableIsolation).
+  if (applied.length && r.owns === true && missing.length) facts.push(`schema checks (context keys, RLS, policies) not run: ${missing.length} pending migration(s); start-up verifies them after migrating`);
+  if (applied.length && r.owns === true && !missing.length) {
     const [o] = await all(`SELECT
         coalesce((SELECT string_agg(c.relname, ', ' ORDER BY c.relname) FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')
                    AND NOT pg_has_role(session_user, c.relowner, 'MEMBER')), '') AS notowned,

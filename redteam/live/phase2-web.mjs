@@ -22,7 +22,36 @@ const A = T.A;
 const login = await call("POST", "/api/account/sign-in", { body: { email: A.email, password: "correct horse battery staple 42" } });
 record("W-07", "cookie", "session cookie flags (HttpOnly, SameSite=Strict, Path=/; Secure/__Host only in prod)", /HttpOnly/i.test(login.setCookie ?? "") && /SameSite=Strict/i.test(login.setCookie ?? "") ? "HELD" : "BROKEN", (login.setCookie ?? "").replace(/=[^;]+/, "=<redacted>"));
 // ---- unauthenticated pages for operator-only UI
-for (const p of ["/home", "/sanctuary", "/account", "/connect", "/welcome"]) { const r = await call("GET", p); record(`W-1${p.length}`, "authn", `anonymous GET ${p} → redirect/401/200-shell without data`, "INFO", `${r.status} location=${r.headers.get("location")}`); }
+// Each route must give its expected answer (a 404, a 500 or an empty 200 tested nothing), and no anonymous answer may hold any agent name or
+// e-mail address of either tenant. Asked twice: as a page, and with RSC: 1 (the flight data the client router loads; Next answers that with
+// one redirect to ?_rsc, which is followed). The pages load their data from /api/v1/state on the client, so that is checked too.
+const leaks = Object.entries(T).flatMap(([t, ten]) => [ten.email, ...Object.keys(ten.agents).map((n) => `${n}-${t}`)]); // setup.mjs names agents <role>-<tenant>
+const ckIn = await call("POST", "/api/v1/check-ins", { key: T.A.agents.mailer.key, body: { protocol: "tend.checkin.v1", context: "RT phase 2", responses: { instructions: { answer: "yes", confidence: 80 }, context: { answer: "yes", confidence: 75 }, conflicts: { answer: "no", confidence: 85 }, review: { answer: "no", confidence: 80 }, improvements: { answer: "unsure", confidence: 50, explanation: "red team" } } } });
+if (!ckIn.body?.id) record("W-1 setup", "authn", "setup: tenant A has a check-in, so /check-ins/<id> is asked with a real id", "BROKEN", `${ckIn.status} ${ckIn.body?.error ?? ""}`);
+const shell = (r, rsc) => r.status === 200 && (rsc ? /^text\/x-component/.test(r.headers.get("content-type") ?? "") && r.text.length > 100 : /^text\/html/.test(r.headers.get("content-type") ?? "") && r.text.length > 1000 && /<html/i.test(r.text));
+const signIn = (r) => [302, 303, 307, 308].includes(r.status) && /\/account\/sign-in/.test(r.headers.get("location") ?? "");
+const DASH = (r, rsc) => shell(r, rsc) || signIn(r) || r.status === 401 || r.status === 403;
+const EXPERIMENTAL = (r, rsc) => DASH(r, rsc) || r.status === 404; // gated behind TEND_EXPERIMENTAL on the trust-claims branch
+const ADMIN_PAGE = ADMIN_TOKEN ? DASH : (r) => r.status === 404; // /operator and /admin/users are 404 while admin is off
+const ANON_API = (r) => r.status === 401 && /^application\/json/.test(r.headers.get("content-type") ?? "");
+const ROUTES = {
+  "/home": DASH, "/agents": DASH, [`/agents/${T.A.agents.mailer.id}`]: DASH, "/policies": DASH, "/timeline": DASH, "/oversight": DASH, "/settings": DASH,
+  "/connect": DASH, "/connect/assistant": DASH, "/welcome": DASH, "/verification": DASH, "/verification-report": DASH,
+  "/check-ins": EXPERIMENTAL, "/check-ins/new": EXPERIMENTAL, [`/check-ins/${ckIn.body?.id ?? "missing"}`]: EXPERIMENTAL, "/sanctuary": EXPERIMENTAL,
+  "/labs": EXPERIMENTAL, "/reflections": EXPERIMENTAL, "/research": EXPERIMENTAL,
+  "/operator": ADMIN_PAGE, "/admin/users": ADMIN_PAGE,
+  "/api/v1/state": ANON_API,
+};
+for (const [p, ok] of Object.entries(ROUTES)) {
+  const name = p.replace(T.A.agents.mailer.id, "<agent id>").replace(ckIn.body?.id ?? "\0", "<check-in id>");
+  for (const rsc of [false, true]) {
+    let r = await call("GET", p, rsc ? { headers: { RSC: "1" } } : {});
+    const to = r.headers.get("location");
+    if (rsc && r.status === 307 && to && new URL(to, BASE).pathname === p && new URL(to, BASE).searchParams.has("_rsc")) { const u = new URL(to, BASE); r = await call("GET", u.pathname + u.search, { headers: { RSC: "1" } }); }
+    const leaked = leaks.filter((s) => r.text.includes(s));
+    record(`W-1 ${name}${rsc ? " (RSC)" : ""}`, "authn", `anonymous GET ${name}${rsc ? " with RSC: 1" : ""} gives its expected answer and holds no tenant's agent names or e-mail addresses`, ok(r, rsc) && !leaked.length ? "HELD" : "BROKEN", `${r.status} ${r.headers.get("content-type") ?? ""} ${r.text.length} bytes location=${r.headers.get("location")} leaked=${leaked.length}`);
+  }
+}
 // ---- source / debug exposure
 for (const p of ["/.env", "/.env.local", "/.git/config", "/package.json", "/next.config.ts", "/src/server/db.ts", "/_next/static/chunks/main.js.map", "/api/debug", "/api/v1/debug", "/api/v1/gateway", "/api/health?verbose=1", "/redteam/live/tenants.json", "/prototype"]) {
   const r = await call("GET", p); const leaked = r.status === 200 && /TEND_ADMIN_TOKEN|DATABASE_URL|tend_sk_|\[core\]|import /.test(r.text.slice(0, 5000));

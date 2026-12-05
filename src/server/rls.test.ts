@@ -7,7 +7,7 @@ import { test } from "node:test";
 import pg from "pg";
 import { decide, registerAgent, agentInWorkspace, setPolicy, agentByKey, ingestEvents, workspaceOf } from "./repo.ts";
 import { requestAuthorization, spendApproved } from "./authz.ts";
-import { asSystem, bindWorkspace, withRequestContext } from "./db-context.ts";
+import { asSystem, bindWorkspace, lockWaited, withRequestContext } from "./db-context.ts";
 import { contextSignature, enableIsolation, loginCanEscalate, migrate, MIGRATIONS, postgres, RLS_TABLES, runtimeGrantsSql, type DB } from "./db.ts";
 import { HttpError } from "./http.ts";
 
@@ -187,6 +187,28 @@ test("RLS-7 the audit hash chain stays one global chain when tenants write inter
     }
     const r = await asSystem(() => verifyAudit(w.db));
     assert.equal(r.ok, true, JSON.stringify(r));
+  } finally { await w.close(); }
+});
+
+test("RLS-7b the customer audit export under row-level security: only the caller's rows, and prevHash across the other tenant's rows still recomputes (the one asSystem read)", { skip }, async () => {
+  const { exportWorkspaceAudit, recomputeHash } = await import("./audit-chain.ts");
+  const w = await world();
+  try {
+    for (let i = 0; i < 4; i++) {
+      for (const [ws, key] of [["wa", w.A.apiKey], ["wb", w.B.apiKey]] as const)
+        await asTenant(ws, async () => { const a = (await agentByKey(w.db, key))!; await ingestEvents(w.db, a, [{ type: "task.started", data: { taskId: `x${i}`, title: `${ws}-${i}` } }]); });
+    }
+    const exp = (ws: string, asked = ws) => asTenant(ws, () => exportWorkspaceAudit(w.db, asked, 0, 500));
+    const [ea, eb] = [await exp("wa"), await exp("wb")];
+    assert.ok(ea.rows.length > 4 && eb.rows.length > 4);
+    assert.ok(ea.rows.every((r) => r.agentId === w.A.agent.id) && eb.rows.every((r) => r.agentId === w.B.agent.id));
+    const bSeqs = new Set(eb.rows.map((r) => r.seq));
+    const across = ea.rows.filter((r) => bSeqs.has(r.seq - 1));
+    assert.ok(across.length > 0, "some A rows follow a B row, whose hash RLS hides from A");
+    for (const r of [...ea.rows, ...eb.rows])
+      assert.equal(r.hash, recomputeHash(r.prevHash, { seq: r.seq, id: r.id, agent_id: r.agentId, type: r.type, at: r.at, actor: r.actor, data: r.data }, r.chain), `row #${r.seq} recomputes (prevHash ${r.prevHash === null ? "missing" : "present"})`);
+    for (const r of across) assert.equal(r.prevHash, eb.rows.find((x) => x.seq === r.seq - 1)!.hash);
+    assert.deepEqual((await exp("wa", "wb")).rows, [], "a request bound to wa cannot export wb, whatever workspace it names");
   } finally { await w.close(); }
 });
 
@@ -448,8 +470,8 @@ test("RLS-13 session state left by injected SQL dies with its transaction (advis
     rt = await postgres(u.toString());
     await enableIsolation(rt, "unused_role_name");
     // injected into tenant A's requests, on every pooled connection: the event-order lock and the migration lock held at SESSION level,
-    // every later transaction read-only by default, and a 1 ms lock timeout
-    for (let i = 0; i < 8; i++) await asTenant("wa", () => rt!.tx((q) => q.exec("SELECT pg_advisory_lock(7311), pg_advisory_lock(7310); SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY; SET lock_timeout = 1")));
+    // every later transaction read-only by default, a 1 ms lock timeout, and a small work_mem (a session setting no request transaction sets itself)
+    await Promise.all(Array.from({ length: 4 }, () => asTenant("wa", () => rt!.tx((q) => q.exec("SELECT pg_advisory_lock(7311), pg_advisory_lock(7310); SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY; SET lock_timeout = 1; SET work_mem = '64kB'; SELECT pg_sleep(0.3)")))));
     const held = await admin.query(`SELECT count(*)::int AS n FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid WHERE l.locktype = 'advisory' AND a.usename = '${login}'`);
     assert.equal(held.rows[0].n, 0, "no advisory lock survives the transaction that took it");
     // tenant B's writes go through at once, on whichever connection
@@ -457,8 +479,9 @@ test("RLS-13 session state left by injected SQL dies with its transaction (advis
     const b = (await withRequestContext(() => asSystem(() => agentByKey(rt!, w.B.apiKey))))!;
     await Promise.all(Array.from({ length: 8 }, (_, i) => withRequestContext(async () => { bindWorkspace("wb"); await ingestEvents(rt!, b, [{ type: "task.started", data: { taskId: `t${i}`, title: "x" } }]); })));
     assert.ok(Date.now() - t0 < 3_000, `writes were not stalled (${Date.now() - t0} ms)`);
-    const settings = await asTenant("wa", () => rt!.tx((q) => q.get<{ ro: string; lt: string }>("SELECT current_setting('transaction_read_only') AS ro, current_setting('lock_timeout') AS lt")));
-    assert.deepEqual(settings, { ro: "off", lt: "0" }, "session defaults are back to normal for the next request");
+    // all four pooled connections at once (each held for a moment), so none can hide a leftover setting
+    const all = await Promise.all(Array.from({ length: 4 }, () => asTenant("wa", () => rt!.tx(async (q) => { const r = await q.get<{ ro: string; lt: string; wm: string }>("SELECT current_setting('transaction_read_only') AS ro, current_setting('lock_timeout') AS lt, current_setting('work_mem') AS wm"); await q.get("SELECT pg_sleep(0.3)"); return r; }))));
+    for (const settings of all) assert.deepEqual(settings, { ro: "off", lt: "3s", wm: (await admin.query("SHOW work_mem")).rows[0].work_mem }, "session defaults are back to normal for the next request: the injected 1 ms is gone and the request transaction's own 3 s lock timeout (db.ts LOCK_TIMEOUT_MS) applies");
     // the self-test: a runtime role that may rewrite the log (here a stray grant; pg_write_all_data works the same) is refused
     await owner.exec(`GRANT UPDATE ON events TO ${login}`);
     rt.isolation!.on = false;
@@ -547,5 +570,123 @@ test("RLS-15 the production incident: a release started with only the owner logi
     for (const d of [name, `${name}_e`]) await admin.query(`DROP DATABASE IF EXISTS ${d} WITH (FORCE)`).catch(() => {});
     for (const r of [`tend_incr_${id}`, login, owner]) { await admin.query(`DROP OWNED BY ${r}`).catch(() => {}); await admin.query(`DROP ROLE IF EXISTS ${r}`).catch(() => {}); }
     await admin.end().catch(() => {});
+  }
+});
+
+test("RLS-16 shared alert counters under the restricted login: they count from any tenant's request and with no context, hold only hashed keys, and give one alert", { skip }, async () => {
+  const { securityEvent, _testHooks, _newInstance, _settled } = await import("./security-events.ts");
+  const w = await world();
+  const sent: string[] = [];
+  try {
+    _testHooks({ sink: () => {}, deliver: async (a) => { sent.push(a.rule); }, store: w.db });
+    const t0 = Math.floor(Date.now() / 900_000) * 900_000 + 1_000;
+    const ev = async (i: number) => { _newInstance(); securityEvent("mfa.failed", { account: "ua-raw-id" }, t0 + i); await _settled(); };
+    await asTenant("wa", () => ev(0)); // from a request of one tenant
+    await asTenant("wb", () => ev(1)); // from a request of another
+    await noContext(() => ev(2)); // and outside any request
+    assert.deepEqual(sent, ["mfa_failures"], "three events on three 'instances' and contexts: one alert");
+    const rows = await asSystem(() => w.db.all<{ key: string; n: number }>("SELECT key, n FROM rate_limits WHERE key LIKE 'sec%'"));
+    const keys = rows.map((r) => r.key);
+    assert.equal(rows.find((r) => r.key.startsWith("sec:"))?.n, 3, "the shared row holds all three (the local fallback would leave it empty)");
+    assert.ok(keys.length >= 2 && keys.every((k) => /^sec(alert)?:mfa_failures\|[0-9a-f]{16}(\|0)?$/.test(k)), `only a rule, a hash and a level: ${keys.join(", ")}`);
+    assert.ok(!keys.join().includes("ua-raw-id"));
+  } finally { _testHooks(null); await w.close(); }
+});
+
+test("RLS-17 the audit checkpoint under the restricted login: in system context it is the global head; in one tenant's context it would not be", { skip }, async () => {
+  const { logCheckpoint, verifyAudit } = await import("./audit-chain.ts");
+  const w = await world();
+  const line = async (run: <T>(f: () => Promise<T>) => Promise<T>) => { delete (globalThis as { __tendCp?: unknown }).__tendCp; const out: string[] = []; await run(() => logCheckpoint(w.db, Date.now(), (l) => out.push(l))); return out.length ? JSON.parse(out[0]) : null; };
+  try {
+    for (let i = 0; i < 3; i++)
+      for (const [ws, key] of [["wa", w.A.apiKey], ["wb", w.B.apiKey]] as const)
+        await asTenant(ws, async () => { const a = (await agentByKey(w.db, key))!; await ingestEvents(w.db, a, [{ type: "task.started", data: { taskId: `t${i}`, title: ws } }]); });
+    const full = await asSystem(() => verifyAudit(w.db));
+    assert.ok(full.ok);
+    const sys = await line((f) => asSystem(f));
+    assert.deepEqual([sys.firstSeq, sys.firstHash, sys.headSeq, sys.head], [full.firstChained, full.firstHash, full.headSeq, full.head]);
+    assert.equal((await asSystem(() => verifyAudit(w.db, 2_000, sys))).ok, true);
+    const tenant = await line((f) => asTenant("wa", f));
+    assert.ok(!tenant || tenant.head !== full.head, "one tenant's view is not the global head: the system context is needed");
+  } finally { await w.close(); }
+});
+
+test("RLS-18 the checkpoint through route() under the restricted login is the global head (system context), and as the owner a rewrite is caught that a bare walk passes", { skip }, async () => {
+  const { verifyAudit } = await import("./audit-chain.ts");
+  const { json, route } = await import("./http.ts");
+  const { createHash } = await import("node:crypto");
+  const w = await world();
+  const g = globalThis as { __tendDb?: unknown; __tendCp?: unknown };
+  const saved = console.warn; const out: string[] = [];
+  const u = new URL(URL_); u.pathname = `/${(await w.db.get<{ d: string }>("SELECT current_database() AS d"))!.d}`;
+  const owner = new pg.Client({ connectionString: u.toString() }); // the database owner (a superuser on this throwaway cluster)
+  const rechain = async (from: number) => {
+    const boundary = Number((await owner.query("SELECT value FROM meta WHERE key = 'events.chain.v2_after'")).rows[0]?.value ?? 0);
+    await owner.query("BEGIN"); await owner.query("SET LOCAL session_replication_role = replica");
+    let prev: string | null = null;
+    for (const r of (await owner.query("SELECT seq, id, agent_id, type, at, actor, data, hash FROM events WHERE hash IS NOT NULL ORDER BY seq")).rows) {
+      let h: string = r.hash;
+      if (Number(r.seq) >= from) { h = createHash("sha256").update(Number(r.seq) > boundary ? `${prev ?? ""}|${r.seq}|${r.id}|${r.agent_id}|${r.type}|${r.at}|${r.actor}|${r.data}` : `${prev ?? ""}|${r.id}|${r.agent_id}|${r.type}|${r.at}|${r.actor}|${r.data}`).digest("hex"); await owner.query("UPDATE events SET hash = $1 WHERE seq = $2", [h, r.seq]); }
+      prev = h;
+    }
+    await owner.query("COMMIT");
+  };
+  try {
+    await owner.connect();
+    for (let i = 0; i < 3; i++)
+      for (const [ws, key] of [["wa", w.A.apiKey], ["wb", w.B.apiKey]] as const)
+        await asTenant(ws, async () => { const a = (await agentByKey(w.db, key))!; await ingestEvents(w.db, a, [{ type: "task.started", data: { taskId: `t${i}`, title: ws } }]); });
+    const full = await asSystem(() => verifyAudit(w.db));
+    assert.ok(full.ok);
+    // a request of ONE tenant triggers the line: without asSystem in route() it would record only that tenant's head
+    console.warn = (l: string) => { out.push(String(l)); };
+    delete g.__tendCp; g.__tendDb = Promise.resolve(w.db);
+    await route(async () => { bindWorkspace("wa"); return json({ ok: 1 }); })(new Request("http://tend.test/api/x"), {});
+    await new Promise((r) => setTimeout(r, 500));
+    const line = JSON.parse(out.find((l) => l.includes('"audit.checkpoint"'))!);
+    assert.deepEqual([line.firstSeq, line.headSeq, line.head], [full.firstChained, full.headSeq, full.head], "the global head, not one tenant's");
+    const cp = { firstSeq: line.firstSeq, firstHash: line.firstHash, head: line.head, headSeq: line.headSeq };
+    // the drill as the owner: A2 rewrite a middle event and re-chain to the end, A4 delete a middle event and re-chain: a bare walk passes both
+    const mid = async () => { const rows = (await owner.query("SELECT seq FROM events WHERE hash IS NOT NULL ORDER BY seq")).rows; return rows[Math.floor(rows.length / 2)].seq; };
+    for (const attack of ["A2", "A4"]) {
+      const m = await mid();
+      await owner.query("BEGIN"); await owner.query("SET LOCAL session_replication_role = replica");
+      await owner.query(attack === "A2" ? "UPDATE events SET data = '{\"taskId\":\"forged\"}' WHERE seq = $1" : "DELETE FROM events WHERE seq = $1", [m]);
+      await owner.query("COMMIT");
+      await rechain(Number(m));
+      assert.equal((await asSystem(() => verifyAudit(w.db))).ok, true, `${attack}: a bare walk passes`);
+      assert.equal((await asSystem(() => verifyAudit(w.db, 2_000, cp))).ok, false, `${attack}: the logged line catches it`);
+    }
+  } finally {
+    console.warn = saved; g.__tendDb = undefined; delete g.__tendCp;
+    await owner.end().catch(() => {}); await w.close();
+  }
+});
+
+test("RLS-19 (SF-09, T-16) a security counter write started from a request whose lock budget is spent still waits the full timeout, and is not counted as a failed store", { skip }, async () => {
+  const { securityEvent, _settled, _testHooks } = await import("./security-events.ts");
+  const w = await world();
+  const u = new URL(URL_); u.pathname = `/${(await w.db.get<{ d: string }>("SELECT current_database() AS d"))!.d}`;
+  const holder = new pg.Client({ connectionString: u.toString() });
+  const lines: string[] = []; const sent: string[] = [];
+  try {
+    await holder.connect();
+    _testHooks({ sink: (l) => lines.push(l), deliver: async (a) => { sent.push(a.rule); }, store: w.db });
+    const t0 = Math.floor(Date.now() / 900_000) * 900_000 + 1_000;
+    await holder.query("BEGIN"); await holder.query("LOCK TABLE rate_limits IN SHARE MODE"); // counter writes wait for about 1.5 s
+    setTimeout(() => void holder.query("ROLLBACK"), 1_500);
+    await asTenant("wa", async () => {
+      lockWaited(3_000); // this request has spent its whole lock budget
+      for (let i = 0; i < 3; i++) securityEvent("mfa.failed", { account: "u_lt6" }, t0 + i);
+    });
+    await _settled();
+    assert.ok(!lines.some((l) => l.includes("counter.fallback")), "the shared counter was not given up on after 50 ms");
+    assert.equal((await asSystem(() => w.db.get<{ n: number }>("SELECT n FROM rate_limits WHERE key LIKE 'sec:mfa_failures|%'")))?.n, 3, "all three were counted in the shared store");
+    assert.deepEqual(sent, ["mfa_failures"]);
+  } finally {
+    _testHooks(null);
+    await holder.query("ROLLBACK").catch(() => {});
+    await holder.end().catch(() => {});
+    await w.close();
   }
 });

@@ -37,6 +37,9 @@ export interface Viewer {
   account?: { email: string };
   /** The shared demo account: it sees its workspace in full and the server refuses every change. */
   readOnly?: boolean;
+  /** The signed-in member's role and what it may do (src/server/rbac.ts needsOf). Absent for the admin token and older servers; the UI then hides nothing. */
+  memberRole?: "viewer" | "operator" | "admin" | "owner";
+  allowed?: ("view" | "self" | "operate" | "manage" | "members")[];
 }
 
 /** `code` is the server's error code (or "network"); the interface translates it, `error` is the fallback. */

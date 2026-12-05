@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { TTL, claimToken, cancelAuthorization } from "./authz.ts";
 import { memoryDb } from "./db.ts";
-import { executeTool, fakePayments, MAX_CENTS, requestExecution } from "./gateway.ts";
+import { executeTool, fakePayments, MAX_CENTS, readNoteFile, requestExecution } from "./gateway.ts";
 import { HttpError } from "./http.ts";
 import { control, decide, registerAgent } from "./repo.ts";
 
@@ -277,3 +277,36 @@ test("list_notes and read_note stay inside the configured directory; reject, mis
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("SF-18 read_note opens with O_NOFOLLOW: a symlink swapped in after the path check is refused, a regular file still reads", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "tend-notes-link-"));
+  const secret = mkdtempSync(path.join(tmpdir(), "tend-secret-"));
+  try {
+    writeFileSync(path.join(secret, "outside.txt"), "not a note");
+    writeFileSync(path.join(dir, "real.txt"), "a note");
+    symlinkSync(path.join(secret, "outside.txt"), path.join(dir, "swapped.txt"));
+    assert.equal(await readNoteFile(path.join(dir, "real.txt")), "a note");
+    // readNoteFile is what runs after notePath's lstat; calling it on a link is the state a swap in that window creates
+    await assert.rejects(() => readNoteFile(path.join(dir, "swapped.txt")), (e: Error) => e.message === "read_failed");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(secret, { recursive: true, force: true });
+  }
+});
+
+test("SF-18 readNoteFile: a FIFO swapped in after the check is refused instead of blocking, and a file that grew is not read whole", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const dir = mkdtempSync(path.join(tmpdir(), "tend-notes-fifo-"));
+  try {
+    execFileSync("mkfifo", [path.join(dir, "pipe.txt")]);
+    const outcome = await Promise.race([readNoteFile(path.join(dir, "pipe.txt")).then(() => "read", (e: Error) => e.message), new Promise((r) => setTimeout(() => r("BLOCKED"), 3_000))]);
+    assert.equal(outcome, "read_failed", "refused as not a regular file; without O_NONBLOCK the open never returns");
+    writeFileSync(path.join(dir, "big.txt"), "x".repeat(400 * 4 + 1));
+    await assert.rejects(() => readNoteFile(path.join(dir, "big.txt")), (e: Error) => e.message === "too_large");
+    writeFileSync(path.join(dir, "edge.txt"), "é".repeat(400));
+    assert.equal((await readNoteFile(path.join(dir, "edge.txt"))).length, 400, "the largest allowed note still reads");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+

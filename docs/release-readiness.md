@@ -31,7 +31,7 @@ Backend development **can be frozen** for the design phase: none of the four nee
 | SDK wrappers in the agent's process (`connectTend`/`guardTool`, Python `Gate`) | **cooperative only**: not a boundary against an agent that skips them (`docs/enforcement.md`) | unit tests |
 | Activity: PostToolUse outcomes, session start/stop, agent reports | **monitoring** (reported by the agent) | journey, hooks suite |
 | Audit log (hash chain, append-only for the app, checkpoints) | real | journey (chain verifies), backup/restore drill |
-| Alerts (webhook) | real, per instance | `alerts-e2e` |
+| Alerts (webhook) | real, counted across instances on PostgreSQL | `alerts-e2e` |
 | Demo workspace, sample agent, Lindenhof example agent, notes demo | **simulated** (synthetic data and tools) | — |
 | Cursor hooks | **NOT VERIFIED** (built from Cursor's docs; `cursor-agent` not signed in) | — |
 | Claude Code `--bare`, per-project hooks with `disableAllHooks`, any agent that does not call TEND, local administrators | **unsupported / bypass** | `docs/assistant-integrations.md` |
@@ -68,7 +68,7 @@ On GitHub Actions: `security` (4 jobs), `codeql`, `secret-history` (gitleaks ove
 | Replay protection | pass | spent token fails and alerts; approval spent once (EV-7, `authz.test.ts`) |
 | Token / approval / key expiry | pass | `authz.test.ts` expiry tests, EV-1, EV-13 |
 | Fail-closed | pass | hooks fail-closed 11 HELD, MCP-7, prod start-up refuses unsafe DB config |
-| Rate limiting | pass, **per instance** | 429 budgets tests; put Vercel firewall limits in front for volumetric abuse |
+| Rate limiting | pass, counted in the database (all instances) | 429 budgets tests; put Vercel firewall limits in front for volumetric abuse |
 | Audit log integrity | pass | hash chain verify, checkpoint drill |
 | Secure headers | pass | ZAP baseline 0 WARN, CSP browser test, prod-config |
 | Dependency vulnerabilities | pass | `npm audit` |

@@ -138,6 +138,5 @@ curl -s -H "authorization: Bearer $TEND_AGENT_KEY" -H 'content-type: application
   -d '{"tool":"send_email","action":"send","resource":"client-1042","detail":"Email to client 1042"}' $TEND_URL/api/v1/authorizations
 # 2. Once allowed: a one-time token        POST $TEND_URL/api/v1/authorizations/<id>/token
 # 3. Spend it, repeating the request, then act only on {"authorized":true}
-#                                           POST $TEND_URL/api/v1/authorizations/<id>/consume
-# Every call, runnable: docs/api-examples.md`;
+#                                           POST $TEND_URL/api/v1/authorizations/<id>/consume`;
 }

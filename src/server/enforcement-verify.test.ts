@@ -9,6 +9,7 @@ import { newKey } from "./auth.ts";
 import { memoryDb } from "./db.ts";
 import { HttpError } from "./http.ts";
 import { agentByKey, control, decide, MAX_AGENTS_PER_WORKSPACE, registerAgent, revokeKey, rotateKey, setPolicy } from "./repo.ts";
+import { awayFromMinuteBoundary } from "./test-support.ts";
 
 const PAY = { tool: "wire", action: "send", resource: "ACC-1", detail: "EUR 5.00 to X" };
 const RULES = [{ tool: "wire", action: "send", effect: "approve" }, { tool: "doc", action: "read", effect: "allow" }];
@@ -258,6 +259,7 @@ test("EV-15 deny-list rules cannot be stepped around by values a consumer would 
 });
 
 test("EV-16 agents of one workspace share a request budget, so one tenant cannot monopolise the database-wide write lock; other workspaces are unaffected", async () => {
+  await awayFromMinuteBoundary(); // the budget is per calendar minute: do not let the calls straddle two of them
   const { authAgent } = await import("./agent-auth.ts");
   const db = await memoryDb();
   await db.run("INSERT INTO workspaces (id, name, created_at) VALUES ('wa', 'wa', 0), ('wb', 'wb', 0)");
@@ -351,6 +353,25 @@ test("EV-21 a long or multi-line exact command comes with its true size, so a ta
   assert.match(d.argsText, /command \(the exact text above\): 32 lines, \d+ characters in all/);
   const short = await argsOf("ls -la");
   assert.equal(short.argsText, undefined, "an ordinary one-line command adds nothing");
+});
+
+test("SF-15 whatever the approval text cuts is flagged on the event as argsTruncated; nothing cut, no flag", async () => {
+  const db = await memoryDb();
+  const reg = await registerAgent(db, { name: "Cut", model: "m", provider: "Custom" });
+  await setPolicy(db, reg.agent.id, [{ tool: "shell", action: "Bash", effect: "approve" }], "enforce");
+  const a = (await agentByKey(db, reg.apiKey))!;
+  const eventOf = async (args: object) => { const { view } = await requestAuthorization(db, a, { tool: "shell", action: "Bash", args }, null); return (await db.all<{ data: string }>("SELECT data FROM events WHERE type = 'authorization.requested'")).map((r) => JSON.parse(r.data)).find((d) => d.authorizationId === view.id)!; };
+  const many = Object.fromEntries(Array.from({ length: 14 }, (_, i) => [`k${i}`, i]));
+  for (const [what, args] of [["more than 12 arguments", many], ["a value over 300 characters", { note: "x".repeat(400) }], ["a value replaced by its hash", { body: { sha256: "a".repeat(64), length: 9000 } }]] as const)
+    assert.equal((await eventOf(args)).argsTruncated, true, what);
+  // only the total cap applies: 5 arguments, each value 299 characters (under the 300 per-value cut), 5 lines of about 303 characters (over the 1200 total)
+  const capped = await eventOf(Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`k${i}`, String.fromCharCode(97 + i).repeat(299)])));
+  assert.equal(capped.argsText.length, 1201, "cut at 1200 characters plus the ellipsis");
+  assert.ok(!capped.argsText.includes("characters in all") && !capped.argsText.includes("more arguments"), "neither the value cut nor the entries cut fired");
+  assert.equal(capped.argsTruncated, true, "the total cap flags it");
+  const fits = await eventOf({ a: 1, b: "two" });
+  assert.equal(fits.argsText, "a: 1\nb: two");
+  assert.equal(fits.argsTruncated, undefined);
 });
 
 test("EV-22 a viewer's event feed is read from the database per workspace: another workspace's rows are not read, cannot crowd it out, and its sequence numbers are not disclosed", async () => {

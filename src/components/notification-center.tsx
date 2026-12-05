@@ -11,10 +11,11 @@ import { timeAgo, useNow } from "@/lib/format";
 import { useNotifications, type NotificationItem, type NotificationKind } from "@/lib/notifications";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
+import { useCan } from "@/ui/use-can";
 
 /** Keeps the list fresh while someone who can act is signed in: on load, when new events arrive, and every 20 seconds while the tab is visible. Mount once. */
 export function useNotificationPolling() {
-  const canAct = useStore((s) => !!s.viewer?.canAct);
+  const canAct = useCan("operate");
   const seq = useStore((s) => s.seq);
   useEffect(() => {
     if (!canAct) return;
@@ -79,7 +80,7 @@ export function NotificationCenter({ variant, compact, container }: { variant: "
   const loaded = useNotifications((s) => s.loaded);
   const allowed = useNotifications((s) => s.allowed);
   const markRead = useNotifications((s) => s.markRead);
-  const canAct = useStore((s) => !!s.viewer?.canAct);
+  const canAct = useCan("operate");
   const skew = useStore((s) => s.skew);
   const now = useNow() + skew;
   if (!canAct || !allowed) return null;

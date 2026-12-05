@@ -1,7 +1,7 @@
 import { isIP } from "node:net";
 import { currentSession, type Session } from "./session.ts";
-import { bindSystem, bindWorkspace, dbContext, setActor, withRequestContext } from "./db-context.ts";
-import { securityEvent } from "./security-events.ts";
+import { asSystem, bindSystem, bindWorkspace, withFreshLockBudget, dbContext, setActor, withRequestContext } from "./db-context.ts";
+import { securityEvent, settleWithin } from "./security-events.ts";
 import { config } from "./config.ts";
 import type { Q } from "./db.ts";
 import { spend } from "./limits.ts";
@@ -40,7 +40,7 @@ export const json = (data: unknown, status = 200, headers: Record<string, string
  * agent's answer. Outside a request (tests, scripts) it simply runs. Failures are logged without detail and never reach the caller.
  */
 export async function afterResponse(task: () => Promise<unknown>) {
-  const run = () => task().catch((e) => console.error("[tend] background delivery failed:", (e as Error).message));
+  const run = () => withFreshLockBudget(task).catch((e) => console.error("[tend] background delivery failed:", (e as Error).message));
   try {
     const { after } = await import("next/server.js");
     after(run);
@@ -54,12 +54,29 @@ async function deliverQueued() {
   if (takePushDue() && config.vapid) await afterResponse(async () => (await import("./push.ts")).flushPush(await (await import("./db.ts")).getDb()));
 }
 
+/**
+ * The audit checkpoint (audit-chain.ts logCheckpoint) goes to the log stream after the response, for at most 5 s, only on an already-open database.
+ * Registered last, after the route's own after-response work (mail, push, webhooks). Next runs after() callbacks concurrently (an unlimited p-queue), so
+ * registration order decides nothing there; it only holds in the fallback outside Next. What matters is that the checkpoint is a separate, bounded
+ * callback that shares no step with the route's own work.
+ */
+async function checkpointSoon() {
+  const opened = (globalThis as { __tendDb?: Promise<Q> }).__tendDb;
+  const st = ((globalThis as { __tendCp?: { due: number; seq: number; tried: number } }).__tendCp ??= { due: 0, seq: 0, tried: 0 });
+  const now = Date.now();
+  if (!opened || now < st.due || now < st.tried) return;
+  st.tried = now + 60_000; // also while the database is still opening or failing to: one queued check a minute, not one per request
+  await afterResponse(() => Promise.race([opened.then(async (d) => asSystem(async () => (await import("./audit-chain.ts")).logCheckpoint(d))), new Promise((r) => setTimeout(r, 5_000).unref())]));
+}
+
 /** Wraps a route handler: known errors become JSON, unknown ones are logged and hidden. */
 export function route<C>(fn: (req: Request, ctx: C) => Promise<Response> | Response) {
   // Every request starts with an empty database context (nothing tenant-scoped visible) until authentication binds one.
   return (req: Request, ctx: C) => withRequestContext(async () => {
     // Site-only showcase (src/lib/site-only.ts): no API at all; refused before the route's own code (or the database) is reached.
     if (process.env.TEND_SITE_ONLY === "1") return json({ error: "not_found", message: "Not available on this site." }, 404);
+    // Security counting and alert delivery started by this request finish after the response (a serverless function may freeze once it is sent).
+    await afterResponse(() => settleWithin(5_000));
     try {
       const res = await fn(req, ctx);
       await deliverQueued();
@@ -75,9 +92,13 @@ export function route<C>(fn: (req: Request, ctx: C) => Promise<Response> | Respo
           securityEvent("authz.denied", { code: e.code, route: path.replace(/\/[a-z]+_[A-Za-z0-9]+/g, "/:id"), session: actor, client: clientIp(req), workspace: dbContext()?.workspace });
         return json({ error: e.code, message: e.message, ...e.extra }, e.status, e.status === 429 ? { "retry-after": String(e.extra?.retryAfter ?? 10) } : {});
       }
-      if (/^\/api\/v1\/(authoriz|gateway|agent\/)/.test(path)) securityEvent("enforcement.error", { route: path.replace(/\/[a-z]+_[A-Za-z0-9]+/g, "/:id") });
+      if (/^\/api\/v1\/(authoriz|gateway|agent\/)/.test(path)) securityEvent("enforcement.error", { route: path.replace(/\/[a-z]+_[A-Za-z0-9]+/g, "/:id"), reason: (e as { code?: string }).code === "55P03" ? "lock_timeout" : undefined });
       console.error("[tend] unhandled error", describeError(e));
+      // A lock another transaction held too long (db.ts LOCK_TIMEOUT_MS): nothing was written; the caller is told so, and agents do not act.
+      if ((e as { code?: string }).code === "55P03") return json({ error: "database_busy", message: "The server is busy. Nothing was done; do not act. Try again shortly." }, 503);
       return json({ error: "internal_error", message: "Something went wrong on the server." }, 500);
+    } finally {
+      await checkpointSoon();
     }
   });
 }
@@ -114,6 +135,7 @@ export async function readJson(req: Request, max = 64_000): Promise<unknown> {
 // A fixed window counted in the database, so every server instance enforces the same limit. The counter is one atomic upsert:
 // of any number of parallel callers, exactly `max` units are admitted, never more.
 
+export const OPERATOR_MUTATIONS_PER_MINUTE = 120;
 export async function limit(q: Q, key: string, perMinute: number) {
   if (!(await spend(q, key, perMinute)).ok) throw new HttpError(429, "rate_limited", "Too many requests. Slow down and retry shortly.");
 }
@@ -183,6 +205,9 @@ export async function requireOperator(req: Request, db: Q, need: Need): Promise<
   // Every operator route goes through here, so this one check makes a read-only account read-only everywhere: it may look, never change.
   if (s.readOnly && req.method !== "GET" && req.method !== "HEAD") throw new HttpError(403, "read_only_account", "This is a read-only demo account with sample data. Nothing here can be changed.");
   authorize(s.role, need); // the workspace role, from the server-side account (src/server/rbac.ts)
+  // Every mutation takes the global event lock (SF-17). Two a second is far above a person clicking, so only a script reaches it. Per account, not per
+  // session: sessions are free to open, so a per-session budget could be multiplied at will (the admin token has no account: it shares one budget).
+  if (req.method !== "GET" && req.method !== "HEAD") await limit(db, `operator:${s.userId ?? "admin"}`, OPERATOR_MUTATIONS_PER_MINUTE);
   bindWorkspace(s.workspace); // from the server-side session, never from the request
   return s;
 }

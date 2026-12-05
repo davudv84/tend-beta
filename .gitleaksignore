@@ -11,3 +11,8 @@ a69277c0b5098bbc9285984cc5d06a5ba9bec0ab:src/server/config-hardening.test.ts:gen
 # The first version of this file quoted the two fake values above in its comments
 d865e494a9a11140aaebefefedfa2ee060fc6f48:.gitleaksignore:generic-api-key:7
 d865e494a9a11140aaebefefedfa2ee060fc6f48:.gitleaksignore:generic-api-key:9
+# SF-08 (PA-06) redaction tests: made-up 12-character API_KEY / MY_API_KEY values inside shell-command test inputs, checked to be hidden
+# before the command is sent to TEND. Reviewed 2026-12-05.
+ed95e69ccc0713fabfd16c2cde3b01d102daf6b4:examples/hooks/tend-hooks.test.mjs:generic-api-key:363
+14c5240afedb1d6584bd92b0923963d2cda21a64:examples/hooks/tend-hooks.test.mjs:generic-api-key:376
+b75d0bdb6c8ccd2cda3eae55aadbfbc88677f14e:examples/hooks/tend-hooks.test.mjs:generic-api-key:457

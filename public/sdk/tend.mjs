@@ -242,6 +242,7 @@ then start your agent with:  node --env-file=.env.agent your-agent.mjs`);
         headers: { authorization: `Bearer ${key}`, ...(body && { "content-type": "application/json" }), ...headers },
         body: body && JSON.stringify(body),
         signal: AbortSignal.timeout(10_000),
+        redirect: "error", // the key goes only to TEND_URL: a redirect (even to https) is refused and fails closed, on every Node version
       });
     } catch {
       throw Object.assign(new Error(`TEND is not reachable at ${url}`), { code: "unreachable", hint: `TEND is not reachable at ${url}. Start it ("npm run dev", or "npm run demo" for a throwaway one) or set TEND_URL to the right address.` });
@@ -262,8 +263,8 @@ then start your agent with:  node --env-file=.env.agent your-agent.mjs`);
 
 // ---- examples/mcp-proxy/tend-mcp-proxy.mjs ---------------------------------------------------------------
 // TEND in front of any MCP server, for any MCP-capable agent (Claude Desktop, Claude Code, an Agents SDK, Hermes Agent, your own client).
-// The agent's MCP host starts this proxy instead of the server; the proxy starts the real server and passes every message through untouched,
-// EXCEPT `tools/call`: that is allowed only if TEND allows exactly that tool with exactly those arguments (by policy, or because a person approved
+// The agent's MCP host starts this proxy instead of the server; the proxy starts the real server and passes every message on (one JSON object
+// per line, re-serialised; anything else, such as invalid JSON or a batch, is refused), EXCEPT `tools/call`: that is allowed only if TEND allows exactly that tool with exactly those arguments (by policy, or because a person approved
 // it), and then it is forwarded once. Anything else (refused, rejected, expired, revoked, TEND unreachable) answers the host with a tool error and
 // the real server never sees the call. Every decision and every forwarded call is in TEND's audit log.
 //
@@ -310,6 +311,33 @@ export function toRequest(params) {
 
 /** A tool error the host shows to the model, so it can tell the user that the action did not happen. */
 export const blocked = (id, why) => ({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: `Not done: TEND did not allow this tool call (${why}).` }], isError: true } });
+/** A JSON-RPC error for a message the proxy refuses to pass on (id null when it had no id to answer). */
+const rpcError = (id, message, code = -32600) => ({ jsonrpc: "2.0", id: id ?? null, error: { code, message: `TEND proxy: ${message}; nothing was forwarded` } });
+
+/**
+ * True when an object in this JSON text (already accepted by JSON.parse) has the same key twice, escaped or not: JSON.parse keeps the last one,
+ * other parsers the first, so the server could read a different value from the one a person approved.
+ */
+function duplicateKeys(text) {
+  const open = [], colon = /\s*:/y; // one Set of keys per open object, null per open array
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "{") open.push(new Set());
+    else if (c === "[") open.push(null);
+    else if (c === "}" || c === "]") open.pop();
+    else if (c === '"') {
+      let j = i + 1;
+      while (text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+      colon.lastIndex = j + 1;
+      const keys = open.at(-1);
+      if (keys && colon.test(text)) { const k = JSON.parse(text.slice(i, j + 1)); if (keys.has(k)) return true; keys.add(k); }
+      i = j;
+    }
+  }
+  return false;
+}
+/** A number JSON.parse could not keep exactly: beyond 2^53 (9007199254740993 reads as ...992) or infinite (1e400). */
+const inexact = (v) => (typeof v === "number" ? !Number.isFinite(v) || (Number.isInteger(v) && !Number.isSafeInteger(v)) : !!v && typeof v === "object" && Object.values(v).some(inexact));
 
 export function startProxy({ command, args, gate, input = process.stdin, output = process.stdout, env = process.env }) {
   // The real server gets the environment minus TEND's settings: it never holds the agent's TEND key.
@@ -327,18 +355,52 @@ export function startProxy({ command, args, gate, input = process.stdin, output 
   });
 
   createInterface({ input }).on("line", async (line) => {
+    // Only a single parsed JSON object goes on, re-serialised: the server reads exactly what TEND checked. A line this parser rejects (NaN) or
+    // a batch could still hold a tools/call another parser accepts, so it is refused, never passed through as it came.
+    if (!line.trim()) return;
     let msg;
-    try { msg = JSON.parse(line); } catch { return server.stdin.write(`${line}\n`); }
-    if (msg?.method !== "tools/call" || msg.id === undefined) return server.stdin.write(`${line}\n`);
-    const req = toRequest(msg.params);
-    if (!req) return send(output, blocked(msg.id, "tool name TEND cannot accept"));
+    try { msg = JSON.parse(line); } catch { return send(output, rpcError(null, "not valid JSON", -32700)); }
+    if (Array.isArray(msg)) {
+      const ids = msg.filter((m) => m && typeof m === "object" && m.id !== undefined && m.id !== null).map((m) => m.id);
+      log("refused a JSON-RPC batch");
+      return send(output, ids.length ? ids.map((id) => rpcError(id, "batches are not accepted, send each message on its own")) : rpcError(null, "batches are not accepted"));
+    }
+    if (!msg || typeof msg !== "object") return send(output, rpcError(null, "not a JSON-RPC message"));
+    const id = typeof msg.id === "string" || Number.isSafeInteger(msg.id) ? msg.id : null; // 1e400 would be written back as null
+    if (typeof msg.id === "number" && id === null) return send(output, rpcError(null, "this needs an id that is a string or a whole number up to 2^53"));
+    // Only the keys JSON-RPC defines go on: a server that reads keys without regard to case (Go's encoding/json) would take "Method" or
+    // "METHOD" as the method, and one that copies objects would take "__proto__". A message without a method is a response: result or error.
+    const keys = Object.hasOwn(msg, "method") ? ["jsonrpc", "id", "method", "params"] : ["jsonrpc", "id", "result", "error"];
+    const odd = Object.keys(msg).filter((k) => !keys.includes(k));
+    if (odd.length) return send(output, rpcError(id, `keys TEND does not pass on: ${odd.join(", ").slice(0, 80)}`));
+    if (!Object.hasOwn(msg, "method") && Object.hasOwn(msg, "result") === Object.hasOwn(msg, "error")) return send(output, rpcError(id, "a message needs a method, or a result or an error"));
+    if (msg.method !== undefined && typeof msg.method !== "string") return send(output, rpcError(id, "the method must be a string"));
+    if (typeof msg.method === "string" && /[^\x20-\x7e]/.test(msg.method)) return send(output, rpcError(id, "a method name must be printable ASCII")); // "tools/call" + U+200B
+    if (msg.method !== "tools/call") {
+      // A look-alike (Tools/call, "tools/call ", tools.call, tools//call) is refused: a lenient server might run it, and TEND never saw it.
+      if (typeof msg.method === "string" && msg.method.replace(/[^A-Za-z]/g, "").toLowerCase() === "toolscall") return send(output, rpcError(id, "the method must be exactly tools/call"));
+      try { return send(server.stdin, msg); } catch { return send(output, rpcError(id, "a message nested too deeply to pass on")); }
+    }
+    if (id === null) return send(output, rpcError(null, "a tools/call needs an id (a string or a whole number)"));
+    const p = msg.params ?? {}, extra = Object.keys(p).filter((k) => !["name", "arguments", "_meta"].includes(k));
+    let req, unsafe;
+    try {
+      unsafe = extra.length ? `parameters TEND does not check: ${extra.join(", ").slice(0, 80)}` : duplicateKeys(line) ? "an object with the same key twice" : inexact(msg.params) ? "a number that cannot be passed on exactly" : "";
+      req = toRequest(msg.params);
+    } catch { unsafe = "arguments TEND cannot check"; }
+    if (unsafe) return send(output, blocked(id, unsafe));
+    if (!req) return send(output, blocked(id, "tool name TEND cannot accept"));
+    // What the server gets is rebuilt from what TEND checked. Of _meta only progressToken goes on (the field the spec defines for a request; it
+    // changes no result): binding the rest into the hash would have a person approve values the approval does not show.
+    const pt = p._meta?.progressToken;
+    const call = { jsonrpc: "2.0", id, method: "tools/call", params: { name: p.name, arguments: p.arguments ?? {}, ...((typeof pt === "string" || typeof pt === "number") && { _meta: { progressToken: pt } }) } };
     let response;
     const out = await gate.run(req, () => new Promise((resolve) => {
-      pending.set(msg.id, resolve);
-      server.stdin.write(`${line}\n`); // exactly what the host sent, once
+      pending.set(id, resolve);
+      send(server.stdin, call); // exactly what TEND was asked about, once
     }).then((r) => { response = r; if (r.error || r.result?.isError) throw new Error("tool reported an error"); return "ok"; }));
     if (response) return send(output, response); // the server's own answer, whatever it was
-    send(output, blocked(msg.id, `${out.outcome}${out.reason ? `: ${out.reason}` : ""}${out.detail ? `; ${out.detail}` : ""}`));
+    send(output, blocked(id, `${out.outcome}${out.reason ? `: ${out.reason}` : ""}${out.detail ? `; ${out.detail}` : ""}`));
   }).on("close", () => server.stdin.end());
   return server;
 }
@@ -444,6 +506,7 @@ export async function runChatAgent({ provider, baseURL = PROVIDERS[provider]?.ba
         headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
         body: JSON.stringify({ model, max_tokens: maxTokens, messages, tools: tools.map(fnSpec) }),
         signal: AbortSignal.timeout(timeoutMs),
+        redirect: "error", // a 307/308 would re-send the key and the whole conversation to wherever it points
       });
       data = await res.json();
     } catch (e) {

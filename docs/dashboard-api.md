@@ -33,7 +33,8 @@ hides what a role cannot do. `src/server/routes.test.ts` fails the build if a ro
 | `POST /api/v1/agents/:id/control` | session | operator | pause / resume |
 | `GET`/`POST /api/v1/agents/:id/verification` | session | operator | "Test my protection" |
 | `POST /api/v1/agents/:id/check-in-requests` | session | operator | ask an agent to check in |
-| `POST /api/v1/reviews/:id` | session | operator | approve / reject a request (`{ status: "approved" \| "rejected", note? }`) |
+| `POST /api/v1/reviews/:id` | session | operator (admin to approve a permission grant) | approve / reject a request (`{ status: "approved" \| "rejected", note? }`); approving a review that grants the agent a permission needs admin |
+| `GET /api/v1/audit?after=<seq>&limit=<1-500>` | session | admin | the workspace's own audit events with `hash`, `prevHash`, `chain`, a `next` cursor and a `head` checkpoint (a consistency check, not proof of integrity: see `docs/audit.md`) |
 | `POST /api/v1/policy-simulations` | session | viewer | "what would this policy do" |
 | `GET`/`POST /api/v1/central-policies`, `…/:id`, `…/:id/assignments` | session | viewer / admin | workspace-wide policies |
 | `GET /api/v1/integrations/status` | session | viewer | connection status |

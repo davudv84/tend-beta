@@ -12,8 +12,7 @@ export default async function NotFound() {
       <h1 className="text-2xl font-semibold">{t.notFound.title}</h1>
       <p className="mt-2 text-sm text-muted-foreground">{t.notFound.body}</p>
       <div className="mt-8 flex gap-2">
-        <Button asChild><Link href="/sanctuary">{t.notFound.enter}</Link></Button>
-        <Button asChild variant="ghost"><Link href="/">{t.notFound.home}</Link></Button>
+        <Button asChild><Link href="/">{t.notFound.home}</Link></Button>
       </div>
     </main>
   );

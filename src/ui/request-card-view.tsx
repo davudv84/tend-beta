@@ -49,7 +49,7 @@ export function RequestCardView({
   /** The exact content being decided; `mono` for a command, path or address as written. */
   exact?: { label: string; text: string; mono: boolean };
   /** Every other argument the request carries, so what decided the rules is on screen too (hidden characters are already shown as <U+XXXX>). */
-  args?: { label: string; text: string };
+  args?: { label: string; text: string; /** Shown when the arguments are shortened. */ note?: string };
   item?: { label: string; value: string };
   why?: { label: string; value: string };
   warning?: string;
@@ -77,21 +77,22 @@ export function RequestCardView({
     <article aria-labelledby={headingId} aria-busy={busy} className={className ?? "rounded-2xl border border-border bg-surface p-5 shadow-[0_1px_2px_rgb(0_0_0/0.03)] md:p-6"}>
       {/* What kind of action it is comes first, as a word, so the risky ones are known before anything else is read. */}
       <p className={loud ? "text-small font-medium text-foreground" : "text-small text-muted-foreground"}>{kind}</p>
-      <h3 id={headingId} className="mt-2 text-heading text-balance">{sentence}</h3>
-      <p className="mt-2 text-small text-muted-foreground">{meta}</p>
+      <h3 id={headingId} className="mt-2 text-heading text-balance [overflow-wrap:anywhere]">{sentence}</h3>
+      <p className="mt-2 text-small text-muted-foreground [overflow-wrap:anywhere]">{meta}</p>
 
       {/* The exact content. Never inside "Details": it is what the person is deciding. */}
       {exact && (
         <>
           <p className="mt-6 text-caption text-faint">{exact.label}</p>
-          <blockquote className={`mt-2 max-h-80 overflow-y-auto rounded-2xl bg-sunken px-5 py-4 break-words whitespace-pre-wrap ${exact.mono ? "font-mono text-[14px] [overflow-wrap:anywhere]" : "text-body"}`}>{exact.text}</blockquote>
+          <blockquote className={`mt-2 max-h-80 overflow-y-auto rounded-2xl bg-sunken px-5 py-4 whitespace-pre-wrap [overflow-wrap:anywhere] ${exact.mono ? "font-mono text-[14px]" : "text-body"}`}>{exact.text}</blockquote>
         </>
       )}
 
       {args && (
         <>
           <p className="mt-4 text-caption text-faint">{args.label}</p>
-          <pre className="mt-2 max-h-48 overflow-y-auto rounded-2xl bg-sunken px-5 py-3 font-mono text-[13px] break-words whitespace-pre-wrap [overflow-wrap:anywhere]">{args.text}</pre>
+          {args.text && <pre className="mt-2 max-h-48 overflow-y-auto rounded-2xl bg-sunken px-5 py-3 font-mono text-[13px] whitespace-pre-wrap [overflow-wrap:anywhere]">{args.text}</pre>}
+          {args.note && <p role="note" className="mt-2 text-small font-medium text-clay">{args.note}</p>}
         </>
       )}
 

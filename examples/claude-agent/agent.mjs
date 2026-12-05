@@ -87,6 +87,7 @@ export function tendHttp(url, key, { timeoutMs = 10_000 } = {}) {
         headers: { Authorization: `Bearer ${key}`, ...(body && { "Content-Type": "application/json" }), ...bypass(), ...headers },
         body: body && JSON.stringify(body),
         signal: ctl.signal,
+        redirect: "error", // the key goes only to TEND_URL: a redirect is refused, never followed
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw Object.assign(new Error(`Tend ${res.status} ${data.error}: ${data.message}`), { status: res.status, code: data.error, body: data });

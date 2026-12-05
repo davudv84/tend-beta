@@ -70,4 +70,7 @@ export interface Viewer {
   account?: { email: string };
   /** A read-only account (the shared demo): it sees its workspace like any operator, and the server refuses every change it asks for. */
   readOnly?: boolean;
+  /** The signed-in member's workspace role, and the needs it satisfies (for showing controls only; the server still checks every request). */
+  memberRole?: import("./rbac.ts").Role;
+  allowed?: import("./rbac.ts").Need[];
 }

@@ -147,8 +147,9 @@ test("Try the live demo: one click gives a read-only demo session, never one int
   assert.equal(await code(requireOperator(as(s.value, "POST"), db, "view")), "read_only_account", "every change is still refused");
   // The same address, past its budget, is refused.
   const same = () => new Request("http://tend.test/api/account/demo", { method: "POST", headers: { host: "tend.test", "x-forwarded-for": "10.9.9.9" } });
-  for (let i = 0; i < 20; i++) await demoSignIn(db, same());
-  assert.equal(await code(demoSignIn(db, same())), "rate_limited");
+  const now = Date.now() - (Date.now() % 3_600_000) + 3_600_000 + 1_800_000; // mid-hour: the hourly budget cannot roll over during the loop
+  for (let i = 0; i < 20; i++) await demoSignIn(db, same(), now);
+  assert.equal(await code(demoSignIn(db, same(), now)), "rate_limited");
   await db.close();
   // Somebody's own account at the demo address is never entered this way.
   const db2 = await memoryDb();

@@ -49,24 +49,24 @@ export const TEND: Record<RowKey, Cell> = {
   bound: true,
   once: "Spent atomically; a replay or a changed argument is refused",
   timeout: "The request lapses; it never runs",
-  spend: "Paying can never be set to allow",
+  spend: "TEND's built-in payment tool can't be set to allow; your own tools follow your rules",
   log: "Every request, decision and outcome",
   tamper: "Hash-chained; a kept checkpoint catches a rewrite",
   verified: "13 integrations, 7 scenarios each, with real models",
   checks: "Per agent: what TEND could confirm, one claim at a time",
   frameworks: "13 verified, including OpenAI Agents SDK, LangChain, LangGraph, CrewAI, AutoGen, PydanticAI, Mastra",
   mcp: "MCP proxy, verified",
-  claudeCode: "Hooks on every tool call, verified",
+  claudeCode: "Hooks on every tool call, tested end to end with Claude Code (not part of the seven scenarios)",
   credentials: "Partly: only for the tools TEND's gateway runs itself",
   pricing: "No pricing published (beta)",
-  sso: false,
+  sso: "No SSO. Roles exist, managed through the API; optional two-step sign-in per person, not required per workspace",
   slack: false,
 };
 
 export const TEND_STANDOUT: [string, string][] = [
   ["An approval is spent once, for exactly that request", "The yes is bound to the tool, the action and the arguments and spent atomically: a replay, a second delivery or a changed amount is refused."],
   ["Preview a rule change before you save it", "A change is run against the actions the agent actually made, so you see what it would have allowed, asked or blocked."],
-  ["Spending always asks", "A payment tool can never be set to allow, and the approval is for the exact amount shown."],
+  ["The built-in payment tool always asks", "TEND's built-in payment tool can't be set to allow, and the approval is for the exact amount shown. Your own tools follow the rules you set."],
   ["A record you can check", "Every request and decision is hash-chained; a checkpoint kept outside TEND catches a rewritten history."],
   ["Tested with real models", "Each integration is run through the same seven scenarios with a real model before it is called verified."],
 ];

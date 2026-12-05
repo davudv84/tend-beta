@@ -7,6 +7,7 @@ import { outcomeOf, type Outcome } from "@/lib/activity";
 import type { TimelineEvent } from "@/lib/derive";
 import { clock, eventHref } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { useExperimental } from "@/ui/experimental-context";
 
 /** The outcome is a word, never only a colour. Only warnings are coloured. */
 const WARN: Outcome[] = ["alert", "failed"];
@@ -14,6 +15,7 @@ const WARN: Outcome[] = ["alert", "failed"];
 /** One thing that happened: when, which assistant, what it did, and how it ended. The same row on Home and on Activity. */
 export function ActivityRow({ event, name }: { event: TimelineEvent; name: (id: string) => string }) {
   const t = useT();
+  const experimental = useExperimental();
   const { subject, predicate } = sentence(t, event, name);
   const outcome = outcomeOf(event);
   const body = (
@@ -35,6 +37,6 @@ export function ActivityRow({ event, name }: { event: TimelineEvent; name: (id: 
     </>
   );
   const row = "-mx-3 flex items-start gap-4 rounded-xl px-3 py-2.5";
-  const href = event.checkInId ? `/check-ins/${event.checkInId}` : event.eventId ? eventHref(event.eventId) : null;
+  const href = !experimental ? null : event.checkInId ? `/check-ins/${event.checkInId}` : event.eventId ? eventHref(event.eventId) : null;
   return <li>{href ? <Link href={href} className={cn(row, "transition-colors duration-200 hover:bg-sunken")}>{body}</Link> : <div className={row}>{body}</div>}</li>;
 }

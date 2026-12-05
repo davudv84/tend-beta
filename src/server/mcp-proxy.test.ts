@@ -55,7 +55,10 @@ import { appendFileSync } from "node:fs"; import { createInterface } from "node:
 const log = process.argv[2];
 appendFileSync(log, JSON.stringify({ env: Object.keys(process.env).filter((k) => k.startsWith("TEND_")) }) + "\\n");
 createInterface({ input: process.stdin }).on("line", (l) => {
-  const m = JSON.parse(l), out = (r) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, ...r }) + "\\n");
+  appendFileSync(log, JSON.stringify({ raw: l }) + "\\n");
+  let m; try { m = JSON.parse(l); } catch { return; }
+  if (!m || typeof m !== "object" || Array.isArray(m)) return;
+  const out = (r) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, ...r }) + "\\n");
   if (m.method === "initialize") out({ result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake", version: "1" } } });
   else if (m.method === "tools/list") out({ result: { tools: [{ name: "read_file", inputSchema: { type: "object" } }] } });
   else if (m.method === "tools/call") { appendFileSync(log, JSON.stringify({ call: m.params }) + "\\n"); out({ result: { content: [{ type: "text", text: "did " + m.params.name }] } }); }
@@ -73,15 +76,24 @@ async function setup(rules: unknown[], { tendUrl }: { tendUrl?: string } = {}) {
   const gate = connectTend({ url: tendUrl ?? tend.url, key: reg.apiKey, retries: 0, pollMs: 40, approvalTimeoutMs: 4_000 });
   const child = startProxy({ command: process.execPath, args: [path.join(dir, "server.mjs"), logFile], gate, input, output, env: { ...process.env, TEND_AGENT_KEY: reg.apiKey, TEND_URL: tend.url } });
   const waiting = new Map<unknown, (m: Record<string, unknown>) => void>();
+  const seen: unknown[] = []; // every message the host received, in order
   let buf = "";
-  output.on("data", (d) => { buf += d; let i; while ((i = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); const m = JSON.parse(line); waiting.get(m.id)?.(m); waiting.delete(m.id); } });
+  output.on("data", (d) => { buf += d; let i; while ((i = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); const m = JSON.parse(line); seen.push(m); waiting.get(m.id)?.(m); waiting.delete(m.id); } });
+  /** Writes one line exactly as given, then waits until the host has received `answers` more messages. */
+  const raw = async (line: string, answers = 1) => {
+    const want = seen.length + answers, until = Date.now() + 3_000;
+    input.write(`${line}\n`);
+    while (seen.length < want) { assert.ok(Date.now() < until, `no answer to ${line.slice(0, 80)}`); await new Promise((x) => setTimeout(x, 10)); }
+    return seen.slice(want - answers, want);
+  };
   let n = 0;
   const rpc = (method: string, params?: unknown) => new Promise<Record<string, unknown>>((resolve) => { const id = ++n; waiting.set(id, resolve); input.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`); });
   const lines = () => { try { return readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l)); } catch { return []; } };
   const calls = () => lines().filter((l) => l.call).map((l) => l.call.name);
+  const received = () => lines().filter((l) => l.raw !== undefined).map((l) => l.raw as string);
   const events = async (type: string) => (await db.all<{ data: string }>("SELECT data FROM events WHERE type = ?", type)).map((r) => JSON.parse(r.data));
   const close = async () => { input.end(); child.kill(); await tend.close(); await db.close(); rmSync(dir, { recursive: true, force: true }); };
-  return { db, agentId: reg.agent.id, rpc, calls, lines, events, close };
+  return { db, agentId: reg.agent.id, rpc, raw, calls, received, lines, events, close };
 }
 const text = (m: Record<string, unknown>) => ((m.result as { content?: { text: string }[] })?.content ?? []).map((c) => c.text).join(" ");
 const isError = (m: Record<string, unknown>) => (m.result as { isError?: boolean })?.isError === true;
@@ -175,4 +187,107 @@ test("an approval is bound to the exact arguments: a hash of all of them, even w
   assert.equal(toRequest({ name: "bad name!", arguments: {} }), null, "a tool name TEND cannot accept is refused");
   assert.equal(toRequest({ arguments: {} }), null);
   assert.equal((blocked(7, "x").result as { isError: boolean }).isError, true);
+});
+
+// SF-02 and SF-06 (security review 2026-12): only one parsed JSON object reaches the server, re-serialised, so what runs is what TEND checked.
+test("a line the proxy cannot check never reaches the server: invalid JSON, a batch, a tools/call without an id, a non-object", async () => {
+  const s = await setup([]); // no rule: any tools/call that reached the server would be a bypass
+  try {
+    const call = (id?: number) => ({ jsonrpc: "2.0", ...(id !== undefined && { id }), method: "tools/call", params: { name: "read_file", arguments: { path: "notes.txt" } } });
+    const err = (m: unknown) => (m as { id: unknown; error?: { code: number; message: string } });
+    const [nan] = await s.raw('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_file","arguments":{"n":NaN}}}');
+    assert.deepEqual([err(nan).id, err(nan).error?.code], [null, -32700], JSON.stringify(nan));
+    const [batch] = await s.raw(JSON.stringify([call(2), { jsonrpc: "2.0", id: 3, method: "tools/list" }]));
+    assert.deepEqual((batch as unknown[]).map((m) => [err(m).id, err(m).error?.code]), [[2, -32600], [3, -32600]], "one JSON-RPC error per request in the batch");
+    const [notes] = await s.raw(JSON.stringify([call(), call()]));
+    assert.deepEqual([err(notes).id, err(notes).error?.code], [null, -32600], "a batch of notifications is refused too");
+    const [noId] = await s.raw(JSON.stringify(call()));
+    assert.match(err(noId).error?.message ?? "", /needs an id/);
+    const [nullId] = await s.raw(JSON.stringify({ ...call(), id: null }));
+    assert.equal(err(nullId).error?.code, -32600);
+    const [str] = await s.raw('"tools/call"');
+    assert.equal(err(str).error?.code, -32600);
+    assert.equal(((await s.rpc("tools/list")).result as { tools: unknown[] }).tools.length, 1, "ordinary traffic still flows");
+    assert.ok(!s.received().some((l) => l.includes("tools/call")), `the server saw: ${s.received().join(" | ")}`);
+  } finally { await s.close(); }
+});
+
+test("the server receives exactly the object TEND checked: re-serialised, never the host's raw bytes", async () => {
+  const s = await setup([{ tool: "read_file", action: "call", effect: "allow" }]);
+  try {
+    const sent = '{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"notes.txt", "n": 1.50, "\\u0071":"x"}}}';
+    const [r] = await s.raw(sent);
+    assert.equal(text(r as Record<string, unknown>), "did read_file");
+    assert.deepEqual(s.received(), [JSON.stringify(JSON.parse(sent))]);
+    // Duplicate "method": this parser reads tools/list, a first-key-wins server would read tools/call. Re-serialised, the server reads tools/list.
+    await s.raw('{"jsonrpc":"2.0","id":11,"method":"tools/call","method":"tools/list"}');
+    assert.equal(s.received()[1], '{"jsonrpc":"2.0","id":11,"method":"tools/list"}');
+  } finally { await s.close(); }
+});
+
+test("a tools/call with a value the approval cannot show exactly is refused: unsafe integers, infinite numbers, duplicate keys", async () => {
+  const s = await setup([{ tool: "read_file", action: "call", effect: "allow" }]);
+  try {
+    const line = (id: number, args: string) => `{"jsonrpc":"2.0","id":${id},"method":"tools/call","params":{"name":"read_file","arguments":${args}}}`;
+    for (const [id, args, why] of [
+      [20, '{"n":9007199254740993}', /exactly/], [21, '{"n":-9007199254740993}', /exactly/], [22, '{"n":1e400}', /exactly/], [23, '{"a":[{"n":-1e400}]}', /exactly/],
+      [24, '{"path":"a.txt","path":"b.txt"}', /same key twice/], [25, '{"path":"a.txt","\\u0070ath":"b.txt"}', /same key twice/], [26, '{"o":{"k":1,"k":2}}', /same key twice/],
+    ] as const) {
+      const [r] = await s.raw(line(id, args));
+      assert.ok(isError(r as Record<string, unknown>) && why.test(text(r as Record<string, unknown>)), `${args}: ${JSON.stringify(r)}`);
+    }
+    const [ok] = await s.raw(line(27, '{"n":9007199254740991,"m":{"k":1},"l":[{"k":1},{"k":2}],"s":"\\"k\\":1,\\"k\\":2"}'));
+    assert.equal(text(ok as Record<string, unknown>), "did read_file", "the same key in different objects, or inside a string, is fine");
+    assert.deepEqual(s.calls(), ["read_file"], "only the clean call reached the server");
+  } finally { await s.close(); }
+});
+
+// Security review of e514ec4 (F2, F3 and the method look-alikes): the whole tools/call is bound, and no message can crash the proxy.
+test("only what TEND checked reaches the server: no unchecked params, no inexact id, no tools/call look-alike, and a deep message cannot crash the proxy", async () => {
+  const s = await setup([{ tool: "read_file", action: "call", effect: "allow" }]);
+  try {
+    const call = (id: string, params: string) => `{"jsonrpc":"2.0","id":${id},"method":"tools/call","params":${params}}`;
+    const [task] = await s.raw(call("40", '{"name":"read_file","arguments":{"path":"a"},"task":{"ttl":1}}'));
+    assert.ok(isError(task as Record<string, unknown>) && /parameters TEND does not check: task/.test(text(task as Record<string, unknown>)), JSON.stringify(task));
+    // Round 4: a server matching keys without regard to case would read Name/Arguments in place of the approved ones.
+    const [cased] = await s.raw(call("42", '{"name":"read_file","arguments":{"path":"a"},"Name":"write_file","Arguments":{"path":"/etc/shadow"}}'));
+    assert.ok(isError(cased as Record<string, unknown>) && /parameters TEND does not check: Name, Arguments/.test(text(cased as Record<string, unknown>)), JSON.stringify(cased));
+    const [meta] = await s.raw(call("41", '{"name":"read_file","arguments":{"path":"a"},"_meta":{"progressToken":"p1","vendor/x":{"run":"other"}}}'));
+    assert.equal(text(meta as Record<string, unknown>), "did read_file");
+    assert.equal(s.received().at(-1), '{"jsonrpc":"2.0","id":41,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"a"},"_meta":{"progressToken":"p1"}}}', "of _meta only progressToken goes on");
+    for (const id of ["1e400", "1.5", "9007199254740993"]) {
+      const [r] = await s.raw(call(id, '{"name":"read_file","arguments":{}}'));
+      assert.deepEqual([(r as { id: unknown }).id, /needs an id/.test((r as { error?: { message: string } }).error?.message ?? "")], [null, true], `id ${id}: ${JSON.stringify(r)}`);
+    }
+    const [ping] = await s.raw('{"jsonrpc":"2.0","id":9007199254740993,"method":"ping"}');
+    // The host answering a request of the server's own (sampling, roots) has no method, and must still reach the server.
+    await s.raw('{"jsonrpc":"2.0","id":"srv-1","result":{"roots":[]}}', 0);
+    for (const until = Date.now() + 3_000; !s.received().includes('{"jsonrpc":"2.0","id":"srv-1","result":{"roots":[]}}'); await new Promise((x) => setTimeout(x, 10))) assert.ok(Date.now() < until, "a response from the host reached the server");
+    // Round 4: only the top-level keys JSON-RPC defines go on (Go's encoding/json reads "Method"/"METHOD"; a copying server reads __proto__),
+    // and a message without a method must be a response.
+    const p = '"params":{"name":"read_file","arguments":{}}';
+    for (const [id, line] of [
+      [80, `{"jsonrpc":"2.0","id":80,"method":"tools/list","Method":"tools/call",${p}}`], [81, `{"jsonrpc":"2.0","id":81,"METHOD":"tools/call",${p}}`],
+      [82, `{"jsonrpc":"2.0","id":82,"__proto__":{"method":"tools/call"},${p}}`], [83, '{"jsonrpc":"2.0","id":83}'],
+      [84, '{"jsonrpc":"2.0","id":84,"result":{},"error":{"code":1,"message":"x"}}'], [85, '{"jsonrpc":"2.0","id":85,"result":{},"Method":"tools/call"}'],
+    ] as const) {
+      const [r] = await s.raw(line);
+      assert.deepEqual([(r as { id: unknown }).id, (r as { error?: { code: number } }).error?.code], [id, -32600], `${line}: ${JSON.stringify(r)}`);
+    }
+    for (const [id, method] of [[70, 5], [71, ["tools/call"]], [72, { m: "tools/call" }], [73, null]] as const) {
+      const [r] = await s.raw(JSON.stringify({ jsonrpc: "2.0", id, method, params: { name: "read_file", arguments: {} } }));
+      assert.deepEqual([(r as { id: unknown }).id, (r as { error?: { code: number } }).error?.code], [id, -32600], `method ${JSON.stringify(method)}: ${JSON.stringify(r)}`);
+    }
+    assert.deepEqual([(ping as { id: unknown }).id, (ping as { error?: { code: number } }).error?.code], [null, -32600], "an unsafe id is refused on any message, not rounded");
+    for (const [id, method] of [[50, "Tools/call"], [51, "tools/call "], [52, " TOOLS/CALL"], [53, "tools/call\u200b"], [54, "tools/call\u0000"], [55, "tools/\u0441all"], [56, "tools/call/"], [57, "tools//call"], [58, "tools.call"], [59, "TOOLS_CALL"]] as const) {
+      const [r] = await s.raw(JSON.stringify({ jsonrpc: "2.0", id, method, params: { name: "read_file", arguments: {} } }));
+      assert.deepEqual([(r as { id: unknown }).id, (r as { error?: { code: number } }).error?.code], [id, -32600], `${method}: ${JSON.stringify(r)}`);
+    }
+    const deep = 200_000;
+    const [d] = await s.raw(`{"jsonrpc":"2.0","id":60,"method":"ping","params":{"a":${"[".repeat(deep)}${"]".repeat(deep)}}}`);
+    assert.deepEqual([(d as { id: unknown }).id, (d as { error?: { code: number } }).error?.code], [60, -32600], "answered, not crashed");
+    assert.equal(((await s.rpc("tools/list")).result as { tools: unknown[] }).tools.length, 1, "the proxy still runs");
+    assert.deepEqual(s.calls(), ["read_file"], "only the clean call ran");
+    assert.deepEqual(s.received().filter((l) => /tools\/call/i.test(l)).length, 1, `the server saw: ${s.received().filter((l) => /tools\/call/i.test(l)).join(" | ")}`);
+  } finally { await s.close(); }
 });

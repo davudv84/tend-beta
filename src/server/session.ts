@@ -21,7 +21,7 @@ import { cookie, type Viewer } from "./auth.ts";
 import { spend } from "./limits.ts";
 import { asSystem, bindWorkspace, dbContext } from "./db-context.ts";
 import { securityEvent } from "./security-events.ts";
-import { isRole, type Role } from "./rbac.ts";
+import { isRole, needsOf, type Role } from "./rbac.ts";
 
 export const SESSION_TTL = 12 * 60 * 60 * 1000;
 /** A user stays signed in for a week on the browser they signed in on (the cookie survives a restart); signing out or a reset ends it. */
@@ -83,7 +83,7 @@ const NEVER_DROPPED = new Set<AuthEventType>(["member.joined", "member.invite_re
  */
 export async function audit(q: Q, type: AuthEventType, o: { sessionId?: string; client?: string; reason?: string; userId?: string; now?: number } = {}) {
   const now = o.now ?? Date.now();
-  // Monitoring sees every event, also those past the table's budget below (redacted, counted per instance: security-events.ts).
+  // Monitoring sees every event, also those past the table's budget below (redacted, counted across instances through the database on PostgreSQL: security-events.ts).
   const fields = { account: o.userId, session: o.sessionId, client: o.client, reason: o.reason, workspace: dbContext()?.workspace };
   securityEvent(type, fields, now);
   if (type === "signin.failed" && o.reason === "mfa_invalid") securityEvent("mfa.failed", fields, now);
@@ -217,5 +217,6 @@ export async function viewerOf(q: Q, req: Request): Promise<Viewer> {
     role: s ? "operator" : "visitor", canAct: !!s, public: config.public, operatorAvailable: !!config.adminToken, adminCode: !!config.adminTotp, demo: config.demo,
     workspace: s?.workspace ?? DEFAULT_WORKSPACE, admin: !!s?.admin, accounts: config.accounts, approval: config.approvalRequired, emailVerification: config.emailVerification, ...(s?.email && { account: { email: s.email } }),
     ...(s?.readOnly && { readOnly: true }),
+    ...(s && { memberRole: s.role, allowed: needsOf(s.role) }),
   };
 }

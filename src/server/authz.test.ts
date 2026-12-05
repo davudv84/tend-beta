@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { applyEvents, emptyProjection } from "../lib/projection.ts";
-import { cancelAuthorization, claimToken, consumeAuthorization, MAX_PENDING, MISMATCH_LIMIT, requestAuthorization, TTL, authorizationStatus } from "./authz.ts";
+import { cancelAuthorization, claimToken, consumeAuthorization, MAX_PENDING, MISMATCH_LIMIT, requestAuthorization, spendApproved, TTL, authorizationStatus } from "./authz.ts";
 import { hashKey } from "./auth.ts";
 import { memoryDb } from "./db.ts";
 import { HttpError } from "./http.ts";
@@ -517,4 +517,28 @@ test("with a central policy, the recorded rule is the one that decided: the cent
   const [requested] = await evs(db, "authorization.requested"), [denied] = await evs(db, "authorization.denied");
   assert.deepEqual([requested.rule, requested.policySource], [{ tool: "shell", action: "*", effect: "approve" }, "central"]);
   assert.deepEqual([denied.rule, denied.policySource], [{ tool: "shell", action: "*", effect: "deny", when: { command: { contains: "rm " } } }, undefined]);
+});
+
+test("SF-14: non-finite numbers and unsafe integers in args are refused with 400 unsafe_number, on every path that binds a fingerprint", async () => {
+  const c = await setup();
+  const { id, token } = await ready(c);
+  for (const args of [{ n: 2 ** 53 }, { n: -(2 ** 53) - 2 }, { n: [{ m: 1e400 }] }, { n: 1e300 }]) {
+    const req = { ...READ, args };
+    for (const call of [() => requestAuthorization(c.db, c.agent, req, null), () => consumeAuthorization(c.db, c.agent, id, { token, ...req })])
+      assert.deepEqual(await fails(call).then((f) => [f.status, f.code]), [400, "unsafe_number"], JSON.stringify(args));
+  }
+  const { view } = await requestAuthorization(c.db, c.agent, { ...READ, args: { n: 2 ** 53 - 1, f: 1.5 } }, null);
+  assert.equal(view.status, "approved", "safe integers and ordinary decimals stay accepted");
+  await c.db.close();
+});
+
+test("SF-14 spend path: spendApproved refuses unsafe numbers with 400 unsafe_number, and the approval stays spendable with safe arguments", async () => {
+  const c = await setup();
+  const req = { ...PAY, args: { cents: 500 } };
+  const { view } = await requestAuthorization(c.db, c.agent, req, null);
+  await decide(c.db, view.id, "approved");
+  for (const cents of [2 ** 53, 1e400, -(2 ** 53) - 2])
+    assert.deepEqual(await fails(() => spendApproved(c.db, c.agent, view.id, { ...PAY, args: { cents } })).then((f) => [f.status, f.code]), [400, "unsafe_number"], String(cents));
+  assert.equal((await spendApproved(c.db, c.agent, view.id, req)).authorized, true);
+  await c.db.close();
 });

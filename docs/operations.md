@@ -80,11 +80,28 @@ provider point-in-time recovery, restore time at production size, a restore dril
 Recommended targets (to be confirmed by the operator): recovery point 24 hours or better (point-in-time recovery: minutes), recovery time
 4 hours. Run the drill at least quarterly and record the times.
 
+## A stuck event lock
+
+Every write that records an event takes one database lock shared by all workspaces. A request transaction waits for any lock at most 3 seconds
+(`LOCK_TIMEOUT_MS` in `src/server/db.ts`, and never more than half the statement limit). If a stuck holder keeps it longer, the waiting request is
+refused with HTTP 503 `database_busy` ("Nothing was done; do not act"), nothing is written, and on authorization, gateway and agent routes an
+`enforcement.error` event with reason `lock_timeout` is logged, so repeated refusals page. The 3 seconds are one budget per request: what an earlier transaction of the same request already waited for the lock is deducted, so chained transactions (an expiry sweep, then the write; the gateway's event-record retries) cannot add up. There is no retry of the refused request inside the server. Work that follows the gated step starts with a budget of its own: the gateway's outcome record after a tool ran, and after-response tasks. Not deducted: row-lock waits (each transaction can still wait up to its remaining budget per row lock, up to the statement limit) and event-lock waits inside `asSystem` (a copy of the context). The cost is more
+"do not act" answers while a holder is slow or stuck, and under bursts that queue longer than 3 seconds: an availability cost, not a safety one.
+Migrations keep their own 10 second lock wait.
+
 ## Audit checkpoints
 
 `npm run tend -- audit-verify` prints a checkpoint (`firstSeq:firstHash:headSeq:head`). Store it outside TEND (a ticket, a signed message, a
 second system) daily and after every incident. Later runs with `--checkpoint …` detect a rewrite, a deleted prefix or an altered oldest entry up
 to that point. Without a kept checkpoint a database owner can rewrite and re-chain history undetectably.
+
+The server also logs an `audit.checkpoint` line itself (at most hourly per instance, only after new events): take its four values from the log
+platform and pass them as `--checkpoint "firstSeq:firstHash:headSeq:head"`. Keep these lines under a retention and an access rule the database
+owner does not control, or they prove nothing against that owner. They say nothing about events after the line or about `auth_events`, and they
+are neither signed nor on write-once storage (not provided). Duplicate lines from several instances are normal. Verify against
+every kept line, oldest first; only lines logged before a rewrite prove anything (a line after it certifies the forged chain), and lines that
+disagree are evidence. With an owner login, demo pruning moves `firstSeq` and older lines fail falsely (the production role cannot prune). `headSeq`
+shows the platform-wide event count, hour by hour (N instances log N samples an hour), to anyone who reads the logs.
 
 ## Monitoring
 
@@ -101,7 +118,7 @@ TEND emits redacted security events and raises alerts to `TEND_ALERT_WEBHOOK_URL
 | `audit-verify` not ok | scheduled job | The log was changed. Treat as an incident. |
 | `GET /api/health` not `ok`, or `schema` lower than expected | uptime check | Down, or an old schema. |
 
-**Not implemented:** metrics, persistent alerts, anomaly detection, a SIEM integration. Alert counters are per server instance.
+**Not implemented:** metrics, persistent alerts, anomaly detection, a SIEM integration. Alert counters are shared across instances on PostgreSQL (see `docs/monitoring.md`); on the embedded database they are per process.
 
 ## Vulnerability management
 

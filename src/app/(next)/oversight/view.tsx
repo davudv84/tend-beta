@@ -28,11 +28,14 @@ import { KIND_TONE, sentence } from "@/components/feed";
 import { logEvent } from "@/lib/derive";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { dateTime, eventHref, useNow } from "@/lib/format";
+import { useExperimental } from "@/ui/experimental-context";
 import { useStore } from "@/lib/store";
 import type { Agent } from "@/lib/types";
+import { useCan } from "@/ui/use-can";
 
 export default function View() {
   const t = useT();
+  const experimental = useExperimental();
   const g = t.oversightPage;
   const agents = useStore((s) => s.agents);
   const checkIns = useStore((s) => s.checkIns);
@@ -42,7 +45,7 @@ export default function View() {
   const requests = useStore((s) => s.requests);
   const authorizations = useStore((s) => s.authorizations);
   // The demo account sees everything an operator sees; its controls are shown off, and the server refuses them anyway.
-  const canChange = useStore((s) => !!s.viewer?.canAct && !s.viewer.readOnly);
+  const canChange = useCan("operate");
   const skew = useStore((s) => s.skew);
   const readOnly = useReadOnlyReason();
   const now = useNow() + skew;
@@ -121,7 +124,7 @@ export default function View() {
             <p className="mt-1 text-[14px] text-muted-foreground">{g.waitingSub}</p>
             {focus && !queue.waiting.some((r) => r.auth.id === focus) && <p role="status" className="mt-4 rounded-lg border border-border bg-sunken/60 px-4 py-3 text-[14px] text-muted-foreground">{g.requestGone}</p>}
             {queue.waiting.length ? (
-              <ul className="mt-4 grid gap-4">{queue.waiting.map((r) => (
+              <ul className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-4">{queue.waiting.map((r) => (
                 <li key={r.auth.id} id={`request-${r.auth.id}`} ref={r.auth.id === focus ? (el) => el?.scrollIntoView({ block: "center" }) : undefined}
                   className={r.auth.id === focus ? "rounded-xl outline-2 outline-offset-4 outline-primary" : undefined}>
                   <AnswerCard request={r} now={now} onAnswered={() => undefined} />
@@ -228,7 +231,7 @@ export default function View() {
                   const grid = "grid gap-x-6 gap-y-1 px-5 py-3 md:grid-cols-[9rem_6rem_minmax(0,1fr)]";
                   return (
                     <li key={l.id}>
-                      {l.eventId ? <Link href={eventHref(l.eventId)} className={`${grid} transition-colors hover:bg-elevated/60`}>{cells}</Link> : <div className={grid}>{cells}</div>}
+                      {l.eventId && experimental ? <Link href={eventHref(l.eventId)} className={`${grid} transition-colors hover:bg-elevated/60`}>{cells}</Link> : <div className={grid}>{cells}</div>}
                     </li>
                   );
                 })}

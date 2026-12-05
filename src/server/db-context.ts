@@ -14,7 +14,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
 /** `actor`: who made the request (a session id or `agent:<id>`), for monitoring only; it grants nothing. */
-export interface DbContext { workspace?: string; system?: boolean; owner?: boolean; actor?: string }
+export interface DbContext { workspace?: string; system?: boolean; owner?: boolean; actor?: string; lockWaited?: number }
 // One store per process, shared by every bundle: Next.js builds server pages and route handlers into separate module graphs, while the database
 // handle is one per process (globalThis.__tendDb). A per-module store would let a page set a context the driver never sees.
 const g = globalThis as { __tendDbContext?: AsyncLocalStorage<DbContext> };
@@ -24,6 +24,15 @@ const WORKSPACE = /^[A-Za-z0-9_.:-]{1,64}$/;
 export const dbContext = (): DbContext | undefined => als.getStore();
 /** Records who the authenticated caller is, for security monitoring (security-events.ts). It grants nothing. */
 export function setActor(actor: string) { const c = als.getStore(); if (c && !c.actor) c.actor = actor; }
+
+/** How long this request has waited for the event lock so far (adds `ms` to it): db.ts shares one lock-wait budget among all the request's transactions. */
+export function lockWaited(ms = 0) { const c = als.getStore(); if (!c) return 0; return (c.lockWaited = (c.lockWaited ?? 0) + ms); }
+
+/**
+ * Work that follows the gated step of a request, or runs after its response (the gateway's outcome record, after() tasks), starts with a lock-wait
+ * budget of its own: it must not inherit what the request already waited. Works on a copy of the context (binds made inside do not reach the request).
+ */
+export const withFreshLockBudget = <T>(fn: () => T): T => { const c = als.getStore(); return c ? als.run({ ...c, lockWaited: 0 }, fn) : fn(); };
 
 /** A fresh, unauthenticated context for one request (route handlers and server pages). Mutated in place once the caller is authenticated. */
 export const withRequestContext = <T>(fn: () => T): T => als.run({}, fn);
@@ -43,7 +52,7 @@ export function bindSystem() {
   if (c) c.system = true;
 }
 
-/** Runs one reviewed cross-tenant operation. Whatever it binds stays inside it. */
+/** Runs one reviewed cross-tenant operation. Whatever it binds stays inside it, and so do its event-lock waits: they are not deducted from the request's budget (docs/operations.md). */
 export const asSystem = <T>(fn: () => Promise<T>): Promise<T> => als.run({ ...(als.getStore() ?? {}), system: true }, fn);
 
 /**

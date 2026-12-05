@@ -25,6 +25,7 @@ async function tend(path, body) {
     method: body ? "POST" : "GET",
     headers: { Authorization: `Bearer ${KEY}`, ...(body && { "Content-Type": "application/json" }) },
     body: body && JSON.stringify(body),
+    redirect: "error", // the key goes only to TEND_URL: a redirect is refused, never followed
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(`${res.status} ${data.error}: ${data.message}`), { status: res.status, code: data.error });
