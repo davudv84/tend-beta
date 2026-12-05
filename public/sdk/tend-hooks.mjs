@@ -122,7 +122,8 @@ export function toRequest(tool, input = {}, cwd = "", platform = process.platfor
     args = { path: whole(p, LIMITS.path) }; what = flat(rel(p));
     // Glob sends its folder (path) and TEND never sees the pattern, so a pattern that leaves that folder is refused: one that starts at /, ~ or
     // a drive, has a .. step, or has a {..}, [..] or (..) group holding . / \ or ~ ({..,a}/x, .{.,}/x, .[.]/x and {/,}etc/x leave it).
-    if (tool === "Glob" && typeof i.pattern === "string" && /^([\\/~]|[A-Za-z]:)|(^|[\\/])\.\.([\\/]|$)|\{[^{}]*[./\\~][^{}]*\}|\[[^\]]*[./\\~][^\]]*\]|\([^()]*[./\\~][^()]*\)/.test(i.pattern)) outside = true;
+    // A pattern over the limit is refused before the regex runs: the regex is cubic on a long unclosed group.
+    if (tool === "Glob" && typeof i.pattern === "string" && (i.pattern.length > LIMITS.path || /^([\\/~]|[A-Za-z]:)|(^|[\\/])\.\.([\\/]|$)|\{[^{}]*[./\\~][^{}]*\}|\[[^\]]*[./\\~][^\]]*\]|\([^()]*[./\\~][^()]*\)/.test(i.pattern))) outside = true;
     // Outside Windows a backslash is an escape, not a separator: a glob library could read .\./x as ../x. On Windows it separates (kept).
     if (tool === "Glob" && typeof i.pattern === "string" && platform !== "win32" && i.pattern.includes("\\")) outside = true;
   } else if (kind === "web") { const url = whole(i.url ?? i.query ?? "", LIMITS.url); args = { url }; what = url; }

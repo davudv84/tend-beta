@@ -508,3 +508,13 @@ test("anchored redaction still replaces prefixed flags and NAME=value after = . 
   // Left as they are by design: a value inside a path segment or a URL path (the remaining cost of anchoring).
   for (const p of ["/srv/app/auth/token=hunter2/config.json", "https://api.example/v1/key=hunter2/items"]) assert.equal(redact(p), p);
 });
+
+test("a very long Glob pattern is refused without running the regex, and the limit is exact", { timeout: 5000 }, () => {
+  for (const unit of ["{.", "[.", "(.", "{", "["]) {
+    const start = performance.now();
+    assert.equal(toRequest("Glob", { path: "/w", pattern: unit.repeat(25000) }).outside, true);
+    assert.ok(performance.now() - start < 200, `${unit} took ${performance.now() - start} ms`);
+  }
+  assert.equal(toRequest("Glob", { path: "/w", pattern: "a".repeat(LIMITS.path) }).outside, undefined);
+  assert.equal(toRequest("Glob", { path: "/w", pattern: "a".repeat(LIMITS.path + 1) }).outside, true);
+});
