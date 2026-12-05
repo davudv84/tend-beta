@@ -124,7 +124,7 @@ export default function View() {
             <p className="mt-1 text-[14px] text-muted-foreground">{g.waitingSub}</p>
             {focus && !queue.waiting.some((r) => r.auth.id === focus) && <p role="status" className="mt-4 rounded-lg border border-border bg-sunken/60 px-4 py-3 text-[14px] text-muted-foreground">{g.requestGone}</p>}
             {queue.waiting.length ? (
-              <ul className="mt-4 grid gap-4">{queue.waiting.map((r) => (
+              <ul className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-4">{queue.waiting.map((r) => (
                 <li key={r.auth.id} id={`request-${r.auth.id}`} ref={r.auth.id === focus ? (el) => el?.scrollIntoView({ block: "center" }) : undefined}
                   className={r.auth.id === focus ? "rounded-xl outline-2 outline-offset-4 outline-primary" : undefined}>
                   <AnswerCard request={r} now={now} onAnswered={() => undefined} />

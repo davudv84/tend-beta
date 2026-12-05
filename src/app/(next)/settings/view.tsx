@@ -92,6 +92,7 @@ export default function View() {
   if (status === "signin") return <Page><SignIn compact /></Page>;
   if (!ready) return <PageSkeleton label={t.home.loading} />;
   const operator = !!viewer?.canAct;
+  const account = viewer?.account; // an account session lasts 7 days (USER_SESSION_TTL in src/server/session.ts, not importable here); the admin token's 12 hours
 
   const rotate = async (id: string) => {
     setBusy(id);
@@ -126,8 +127,8 @@ export default function View() {
             <CardHeader title={g.tabs.security} sub={g.securitySub} />
             <dl className="border-t border-border">
               {viewer?.approval !== false && fact(g.adminToken, viewer?.operatorAvailable ? <Badge tone="good">{g.configured}</Badge> : <Badge tone="attention">{g.notConfigured}</Badge>)}
-              {fact(g.signedInAs, operator ? t.ui.operator : t.ui.visitor)}
-              {fact(g.session, g.sessionValue)}
+              {fact(g.signedInAs, account ? account.email : operator ? t.ui.operator : t.ui.visitor)}
+              {fact(account ? g.sessionAccount : g.session, account ? g.sessionValueAccount : g.sessionValue)}
               {fact(g.requestExpiry, g.expiryValue)}
               {fact(g.visitors, viewer?.public ? g.visitorsPublic : g.visitorsPrivate)}
               {fact(g.scope, g.scopeValue)}
@@ -153,7 +154,7 @@ export default function View() {
                 </ul>
               )}
               <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border px-6 py-4">
-                <p className="max-w-[52ch] text-[13px] text-muted-foreground">{g.signOutAllHint}</p>
+                <p className="max-w-[52ch] text-[13px] text-muted-foreground">{account ? g.signOutAllHintAccount : g.signOutAllHint}</p>
                 <button type="button" disabled={busy === "sessions"} onClick={async () => { setBusy("sessions"); const r = await signOutEverywhere(); setBusy(null); if (!r.ok) toast.error(g.signOutAllFailed, { description: errorText(t, r) }); }} className={buttonClass("secondary")}>{g.signOutAll}</button>
               </div>
             </Card>
