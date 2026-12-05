@@ -17,7 +17,7 @@ are the server log and the audit chain, and `docs/operations.md` ("Monitoring") 
 
 Evidence: `docs/monitoring.md` (rules, thresholds, tests MON-1 to MON-4, `scripts/alerts-e2e.mjs`) and `docs/audit.md`.
 
-- Alerts to `TEND_ALERT_WEBHOOK_URL`, one per rule and key per 15 minutes, per server instance: `auth_failures`, `auth_failures_account`,
+- Alerts to `TEND_ALERT_WEBHOOK_URL`, one per rule and key per 15 minutes (counters shared across instances on PostgreSQL, per process on the embedded database; `docs/monitoring.md`): `auth_failures`, `auth_failures_account`,
   `mfa_failures`, `suspicious_api_keys`, `repeated_denials`, `tenant_isolation_failure` (critical), `audit_integrity` (critical),
   `enforcement_error`, `privilege_change`.
 - Security events as one JSON line each in the server log (`src/server/security-events.ts`), redacted.

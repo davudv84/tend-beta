@@ -10,9 +10,9 @@ Dates are commit dates. Entries come from `git log`, pull request #3 ("Security 
 PR #3's description lists as remaining work: complete credential isolation, verify outstanding end-to-end tests, review remaining CodeQL
 alerts, independently review the final timing-test change, verify production deployment configuration. Its validation figures (candidate
 `0cf5e3d`: 9 required checks passed, 731 tests passed with 53 permitted skips, PostgreSQL 65/65, guard tests 88/88) are the author's
-statement; this file does not re-run them.
+statement; this file does not re-run them. On release candidate `rc/pilot-1` at `8b60bf9`, the CI PostgreSQL job has 70 tests (70/70, run locally by QA); not deployed.
 
-## Unreleased (this sprint, branch `agent/frontend/trust-claims`, not merged)
+## Unreleased (release candidate `rc/pilot-1`: trust-claims, qa/coverage, backend/tenant-audit and backend/alert-counters; not merged to `main`)
 
 - Unsupported claims corrected on the site and in the compare table: at most once (not exactly once), the payment lock only for the built-in
   `pay_invoice`, integrations labelled verified, tested or unverified, roles and two-step sign-in described consistently, cooperative paths
@@ -22,6 +22,20 @@ statement; this file does not re-run them.
 - Security reports go to GitHub private vulnerability reporting (`SECURITY.md`); unconfirmed response-time and legal promises removed.
 - Trust documents: `docs/threat-model.md`, `docs/guarantees-and-limitations.md`, `docs/integrations.md`, `docs/deployment-verification.md`,
   this file, and a detection section in `docs/incident-response.md`.
+
+- Coverage tests: minimum test count raised from 763 to 798 (`ci/test-policy.json`), including tests for the audit export under row-level
+  security, the pre-v2 hash formula and the unsafe-number and `argsTruncated` paths.
+- Operator mutations and exports are rate limited per user account, not per session (`dceb5c8`, SF-16, SF-17).
+- `GET /api/v1/audit`: a workspace exports its own events with their hashes. It does not prove continuity; a rewrite that recomputes a row's
+  hash passes (`docs/audit.md`, "Customer export").
+- `GET /api/health` reports `commit`, the build's git sha or `null` (`src/server/build-info.ts`, T-20; `docs/deployment-verification.md`).
+- Non-finite numbers and integers beyond 2^53-1 in authorization arguments are refused with 400 `unsafe_number` (SF-14).
+- An approval text cut for the event is flagged `argsTruncated` (SF-15).
+- `read_note` opens note files with `O_NOFOLLOW`, checks the opened handle and does not block on a FIFO (SF-18).
+- On PostgreSQL, alert threshold counters are shared across server instances through the `rate_limits` table (SF-10, T-16;
+  `docs/monitoring.md`). Verified on PGlite with a simulated second instance; on PostgreSQL in CI only; not verified across many real
+  serverless instances.
+- None of this is deployed: production is `main` at `e8678bb`.
 
 ## 2026-12-02
 
@@ -33,7 +47,7 @@ statement; this file does not re-run them.
   check by growth ratio (`06b3aee`, `c29d532`, `50abbed`, `e351624`). This guards the development workflow, not the product.
 - CI gate: a watchdog names and stops hung test files; branch-protection checks pin the whole gate job (`c735832`, `afc29eb`, `a4ae41b`).
 - Dependencies: `ws` 8.23.1 (GHSA-37g9-w4hg-h9qr), `cross-spawn` 7.1.2 (GHSA-ghv9-86vm-4v8m) (`a4ac342`, `2772b15`).
-- Test policy: minimum test count raised from 658 to 763 (`7436f38`); it only goes up (`ci/test-policy.json`).
+- Test policy: minimum test count raised from 658 to 763 (`7436f38`); later 798 (see Unreleased); it only goes up (`ci/test-policy.json`).
 
 ## 2026-11-30
 

@@ -9,7 +9,7 @@ seven scenarios passed with the real product (allow, deny, approve, reject, revo
 
 - **Cooperative**: TEND decides; the integration has to honour the decision. An agent or host that skips the call, removes the hook, or holds
   the tool's real credentials acts without TEND, and TEND does not see it.
-- **Enforced**: TEND itself runs the tool. Only the gateway's 8 built-in tools are enforced this way (`TOOLS` in `src/server/gateway.ts:430`).
+- **Enforced**: TEND itself runs the tool. Only the gateway's 8 built-in tools are enforced this way (`TOOLS` in `src/server/gateway.ts`).
   None of the integrations below is the gateway; an agent can call the gateway tools over HTTP (`docs/gateway.md`).
 
 ## Table
@@ -41,7 +41,7 @@ Counts: 13 verified and 8 blocked, from the report's `status` fields (report dat
 
 ## MCP proxy limits (after the SF-02 fix is integrated)
 
-These describe the reworked proxy, which is not merged yet. Until it is, the SF-02 gap in the table applies.
+**Not true of this build.** These describe the reworked proxy, which is not in this release candidate. Until the integration-hardening fix (SF-02) is integrated, the proxy at `examples/mcp-proxy/tend-mcp-proxy.mjs` forwards non-JSON lines, JSON-RPC batches and id-less `tools/call` messages unchecked (the SF-02 gap in the table), and it does not refuse `task` calls or drop `_meta` keys.
 
 - Only `tools/call` is gated. `resources/read` and other methods that are not tool calls pass through unchecked. This is a known design limit.
 - A `tools/call` with the `task` parameter (MCP task-augmented calls, newer spec) is refused. A host that always sends it cannot use tools through the proxy. This fails closed.

@@ -86,7 +86,7 @@ the whole chain leaves no trace Tend can see. Other tables (`authorizations`, `r
 ## Customer export (`GET /api/v1/audit`)
 
 Admins and owners of a workspace can read their own events without the platform admin token:
-`GET /api/v1/audit?after=<seq>&limit=<1-500>` (oldest first; `next` is the cursor for the next page, `null` at the end; 30 requests a minute per session).
+`GET /api/v1/audit?after=<seq>&limit=<1-500>` (oldest first; `next` is the cursor for the next page, `null` at the end; 30 requests a minute per account).
 Each row has `seq`, `id`, `agentId`, `type`, `at`, `actor`, `data` (exactly as stored), `hash`, `prevHash` and `chain` (1 or 2, which hash formula
 applies). `head` is the workspace's newest event, `{ seq, hash }`.
 
