@@ -51,5 +51,7 @@ try {
 const fuzz = only ? { stdout: "" } : spawnSync(process.execPath, ["--no-warnings", path.join(here, "fuzz-policy.mjs")], { encoding: "utf8", cwd: root, env: { ...process.env, N: "10000" } });
 console.log("\n=== fuzz-policy.mjs\n" + fuzz.stdout);
 if (!only) for (const k of ["summary", "typeNum", "crash", "fp", "monoRule", "list", "hidden", "twin"]) if (!new RegExp(`${k}\\s+violations=0`).test(fuzz.stdout)) { console.log(`FUZZ VIOLATION in ${k}`); broken++; }
-console.log(`\nHELD=${held} BROKEN/INCONCLUSIVE=${broken}`);
-process.exit(broken ? 1 : 0);
+// A partial run (RT_ONLY) never passes: it says PARTIAL and exits 3, so no gate can take it for the whole suite. The --ui mutation controls
+// read its output, not its exit code.
+console.log(`\nHELD=${held} BROKEN/INCONCLUSIVE=${broken}${only ? ` PARTIAL (only ${only.join(", ")}; no fuzzing)` : ""}`);
+process.exit(broken ? 1 : only ? 3 : 0);
