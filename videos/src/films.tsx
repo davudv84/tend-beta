@@ -142,8 +142,8 @@ export const AskMe = film("askme", [["some"], ["stops"], ["exact"], ["once"], ["
   ),
   (g) => (
     <Scene dur={g.dur} dark glow={C.red}>
-      <div style={{ position: "absolute", left: 150, top: 390 }}><BlurIn at={g.marks[0] - 4}><H size={150}>Say no.<br /><span style={{ color: C.mute }}>Nothing runs.</span></H></BlurIn></div>
-      <div style={{ position: "absolute", left: 920, top: 270 }}><BlurIn at={g.marks[0]}><ApprovalCard dark width={840} to={-99} subject={-99} decline={at(g, 0, 0.35)} /></BlurIn></div>
+      <div style={{ position: "absolute", left: 150, top: 390 }}><BlurIn at={g.marks[0] - 4}><H size={118}>Say no.<br /><span style={{ color: C.mute }}>Nothing runs.</span></H></BlurIn></div>
+      <div style={{ position: "absolute", left: 980, top: 270 }}><BlurIn at={g.marks[0]}><ApprovalCard dark width={800} to={-99} subject={-99} decline={at(g, 0, 0.35)} /></BlurIn></div>
     </Scene>
   ),
   (g) => <CtaScene g={g} line="Ask me first." />,

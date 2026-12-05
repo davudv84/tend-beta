@@ -1,6 +1,6 @@
 import React from "react";
 import { AbsoluteFill, interpolate, Sequence, useCurrentFrame } from "remotion";
-import { BlurIn, C, Card, Center, Cursor, FlipPill, FPS, Group, Mark, mono, Pill, Roll, Scene, Thread, timeline, Voice, Wordmark, useSpring } from "./kit";
+import { bl, BlurIn, C, Card, Center, Cursor, FlipPill, FPS, Group, Mark, mono, Pill, Roll, Scene, Thread, timeline, Voice, Wordmark, useSpring } from "./kit";
 
 type Groups = Parameters<typeof timeline>;
 // One film = voice timeline + one scene per group.
@@ -30,7 +30,7 @@ export const Diagram: React.FC<{ line1: number; branches: number; tool?: string;
   const a = draw(f, line1, 26);
   const outs: [string, "green" | "amber" | "red", number][] = [["Allow", "green", 330], ["Ask me", "amber", 540], ["Never", "red", 750]];
   const dot = { stroke: C.green, strokeWidth: 6, strokeLinecap: "round" as const, strokeDasharray: "0.1 16", fill: "none" };
-  const tx = 640 + a * 200;
+  const tx = 600 + a * 70;
   return (
     <AbsoluteFill>
       <svg width={1920} height={1080} style={{ position: "absolute" }}>
@@ -54,7 +54,7 @@ export const Diagram: React.FC<{ line1: number; branches: number; tool?: string;
           {!travel && <Pill isMono size={28}>{tool}</Pill>}
         </Card></BlurIn>
       </div>
-      {travel && <div style={{ position: "absolute", left: tx - 90, top: 515, opacity: a > 0 ? 1 : 0 }}><Pill isMono size={24} tone="neutral">{tool}</Pill></div>}
+      {travel && <div style={{ position: "absolute", left: tx, top: 462, opacity: a > 0 ? 1 : 0 }}><Pill isMono size={24} tone="neutral">{tool}</Pill></div>}
       <div style={{ position: "absolute", left: 870, top: 450 }}><Mark size={180} at={line1 + 10} assemble={false} /></div>
       {outs.map(([label, tone, y], i) => (
         <div key={label} style={{ position: "absolute", left: 1300, top: y - 36 }}>
@@ -88,11 +88,11 @@ export const ApprovalCard: React.FC<{ to?: number; subject?: number; click?: num
       {field("To", "client 1042", to)}
       {field("Subject", "Invoice 42", subject)}
       <div style={{ display: "flex", gap: 20, marginTop: 30 }}>
-        <div style={{ position: "relative", transform: `scale(${press(click)})` }}>
+        <div style={{ position: "relative", transform: click !== undefined ? `scale(${press(click)})` : undefined }}>
           <div style={{ background: C.green, color: "#fff", fontSize: 32, fontWeight: 600, padding: "20px 40px", borderRadius: 18 }}>Allow once</div>
           {click !== undefined && <Cursor from={[520, 300]} to={[150, 40]} at={click - 22} click={click} />}
         </div>
-        <div style={{ position: "relative", transform: `scale(${press(decline)})` }}>
+        <div style={{ position: "relative", transform: decline !== undefined ? `scale(${press(decline)})` : undefined }}>
           <div style={{ border: `2px solid ${dark ? "rgba(236,229,214,.25)" : "rgba(17,16,14,.18)"}`, fontSize: 32, fontWeight: 500, padding: "18px 38px", borderRadius: 18 }}>Decline</div>
           {decline !== undefined && <Cursor from={[420, 300]} to={[110, 40]} at={decline - 22} click={decline} />}
         </div>
@@ -143,7 +143,7 @@ export const FocusLine: React.FC<{ g: Group; parts: [number, React.ReactNode][] 
           const pin = interpolate(f, [t, t + 22], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
           const pout = next === undefined ? 0 : interpolate(f, [next - 6, next + 2], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
           if (pin * (1 - pout) <= 0) return null;
-          return <div key={i} style={{ position: "absolute", opacity: pin * (1 - pout), filter: `blur(${(1 - pin) * 30 + pout * 20}px)`, transform: `scale(${1.08 - pin * 0.08})`, textAlign: "center" }}><H size={118}>{node}</H></div>;
+          return <div key={i} style={{ position: "absolute", opacity: pin * (1 - pout), filter: bl((1 - pin) * 30 + pout * 20), transform: `scale(${1.08 - pin * 0.08})`, textAlign: "center" }}><H size={118}>{node}</H></div>;
         })}
       </Center>
     </Scene>

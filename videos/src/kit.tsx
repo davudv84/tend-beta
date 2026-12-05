@@ -14,6 +14,8 @@ export const C = {
 };
 
 export const FPS = 30;
+// a zero blur filter still makes a layer, and headless Chromium sometimes drops those layers
+export const bl = (px: number) => (px > 0.05 ? `blur(${px}px)` : undefined);
 const LEAD = 0.35; // seconds of picture before the first word
 const GAP = 0.55; // breath after each line
 
@@ -60,7 +62,7 @@ export const Scene: React.FC<{ dur: number; dark?: boolean; children: React.Reac
     <AbsoluteFill style={{ background: dark ? C.ink : C.paper, fontFamily: sans, color: dark ? C.cream : C.text }}>
       <Grid dark={dark} />
       {dark && <Glow color={glow ?? C.sage} />}
-      <AbsoluteFill style={{ filter: `blur(${out * 18}px)`, opacity: 1 - out * 0.6, transform: `scale(${1 + out * 0.04})` }}>{children}</AbsoluteFill>
+      <AbsoluteFill style={out > 0 ? { filter: bl(out * 18), opacity: 1 - out * 0.6, transform: `scale(${1 + out * 0.04})` } : undefined}>{children}</AbsoluteFill>
     </AbsoluteFill>
   );
 };
@@ -83,7 +85,9 @@ export const Glow: React.FC<{ color: string }> = ({ color }) => {
 // Blur-to-focus entrance (Probo headline, Primer cards).
 export const BlurIn: React.FC<{ at?: number; y?: number; children: React.ReactNode; style?: React.CSSProperties }> = ({ at = 0, y = 24, children, style }) => {
   const p = useSpring(at);
-  return <div style={{ opacity: p, filter: `blur(${(1 - p) * 14}px)`, transform: `translateY(${(1 - p) * y}px)`, ...style }}>{children}</div>;
+  // no filter/transform once settled: stacked idle filters make headless Chromium drop layers
+  const done = p > 0.995;
+  return <div style={{ opacity: Math.min(1, p), filter: done ? undefined : `blur(${(1 - p) * 14}px)`, transform: done ? undefined : `translateY(${(1 - p) * y}px)`, ...style }}>{children}</div>;
 };
 
 // Probo word swap: each word blurs in at its mark and blurs out at the next.
@@ -100,7 +104,7 @@ export const WordSwap: React.FC<{ words: React.ReactNode[]; marks: number[]; siz
         if (o <= 0.001) return null;
         return (
           <div key={i} style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: size, fontWeight: 700, letterSpacing: "-0.045em",
-            opacity: o, filter: `blur(${(1 - pin) * 16 + pout * 16}px)`, transform: `translateY(${(1 - pin) * 40 - pout * 40}px) scale(${0.94 + pin * 0.06})` }}>{w}</div>
+            opacity: o, filter: bl((1 - pin) * 16 + pout * 16), transform: `translateY(${(1 - pin) * 40 - pout * 40}px) scale(${0.94 + pin * 0.06})` }}>{w}</div>
         );
       })}
     </div>
@@ -134,8 +138,8 @@ export const FlipPill: React.FC<{ at: number; a: [Tone, string]; b: [Tone, strin
   const p = useSpring(at, { damping: 15, mass: 0.6 });
   return (
     <div style={{ position: "relative", display: "inline-grid" }}>
-      <div style={{ gridArea: "1/1", opacity: 1 - p, transform: `translateY(${-p * 20}px)`, filter: `blur(${p * 6}px)` }}><Pill tone={a[0]} size={size}>{a[1]}</Pill></div>
-      <div style={{ gridArea: "1/1", opacity: p, transform: `translateY(${(1 - p) * 20}px)`, filter: `blur(${(1 - p) * 6}px)` }}><Pill tone={b[0]} size={size}>{b[1]}</Pill></div>
+      <div style={{ gridArea: "1/1", opacity: 1 - p, transform: `translateY(${-p * 20}px)`, filter: bl(p * 6) }}><Pill tone={a[0]} size={size}>{a[1]}</Pill></div>
+      <div style={{ gridArea: "1/1", opacity: p, transform: `translateY(${(1 - p) * 20}px)`, filter: bl((1 - p) * 6) }}><Pill tone={b[0]} size={size}>{b[1]}</Pill></div>
     </div>
   );
 };
@@ -217,7 +221,7 @@ export const Roll: React.FC<{ from: number; to: number; at: number; frames?: num
         const n = base + k;
         if (n < from || n > to) return null;
         const off = (k - frac) * size * 1.05;
-        return <div key={n} style={{ position: "absolute", left: 0, top: -off, opacity: Math.max(0, 1 - Math.abs(k - frac) * 0.78) * (k === 0 && frac < 0.5 ? 1 : moving), filter: `blur(${Math.abs(k - frac) * 3}px)` }}>{n}</div>;
+        return <div key={n} style={{ position: "absolute", left: 0, top: -off, opacity: Math.max(0, 1 - Math.abs(k - frac) * 0.78) * (k === 0 && frac < 0.5 ? 1 : moving), filter: bl(Math.abs(k - frac) * 3) }}>{n}</div>;
       })}
     </div>
   );
