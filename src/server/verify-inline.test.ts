@@ -36,7 +36,8 @@ test("wrong passwords still count while an account is unconfirmed, so the checks
   const db = await memoryDb();
   await register(db, req(), { email: "ben@example.com", password: PW });
   const results: string[] = [];
-  for (let i = 0; i < 25; i++) results.push(await code(passwordSignIn(db, req(), { email: "ben@example.com", password: `wrong password ${i}` })));
+  const now = Date.now() - (Date.now() % 3_600_000) + 3_600_000 + 1_800_000; // mid-hour and mid-minute: no budget rolls over during the loop
+  for (let i = 0; i < 25; i++) results.push(await code(passwordSignIn(db, req(), { email: "ben@example.com", password: `wrong password ${i}` }, now)));
   assert.ok(results.slice(0, 5).every((r) => r === "invalid_credentials"));
   assert.ok(results.includes("rate_limited"), "the failure limit still applies");
   await db.close();

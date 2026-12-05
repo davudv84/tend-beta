@@ -132,17 +132,18 @@ test("guessing is bounded per caller address and per account, and sign-ups and m
   const db = await memoryDb();
   await account(db, "sam@example.com");
   await awayFromMinuteBoundary(); // the per-address budget is per calendar minute
+  const now = Date.now() - (Date.now() % 3_600_000) + 3_600_000 + 1_800_000; // mid-hour and mid-minute ahead: no window rolls over during the test
   const one = "10.9.9.9";
-  for (let i = 0; i < LIMITS.signInFailuresPerMinute; i++) assert.equal(await code(passwordSignIn(db, req(one), { email: "sam@example.com", password: `wrong ${i} password` })), "invalid_credentials");
-  assert.equal(await code(passwordSignIn(db, req(one), { email: "sam@example.com", password: PW })), "rate_limited", "even the right password, from that address");
+  for (let i = 0; i < LIMITS.signInFailuresPerMinute; i++) assert.equal(await code(passwordSignIn(db, req(one), { email: "sam@example.com", password: `wrong ${i} password` }, now)), "invalid_credentials");
+  assert.equal(await code(passwordSignIn(db, req(one), { email: "sam@example.com", password: PW }, now)), "rate_limited", "even the right password, from that address");
   let refused = false;
-  for (let i = 0; i < LIMITS.failuresPerAccountPerHour + 2 && !refused; i++) refused = (await code(passwordSignIn(db, req(), { email: "sam@example.com", password: `still wrong ${i}` }))) === "rate_limited";
+  for (let i = 0; i < LIMITS.failuresPerAccountPerHour + 2 && !refused; i++) refused = (await code(passwordSignIn(db, req(), { email: "sam@example.com", password: `still wrong ${i}` }, now))) === "rate_limited";
   assert.ok(refused, "many addresses guessing one account are refused too");
   const ip = "10.8.8.8";
-  for (let i = 0; i < LIMITS.registrationsPerHour; i++) await register(db, req(ip), { email: `n${i}@example.com`, password: PW });
-  assert.equal(await code(register(db, req(ip), { email: "n9@example.com", password: PW })), "rate_limited");
+  for (let i = 0; i < LIMITS.registrationsPerHour; i++) await register(db, req(ip), { email: `n${i}@example.com`, password: PW }, now);
+  assert.equal(await code(register(db, req(ip), { email: "n9@example.com", password: PW }, now)), "rate_limited");
   let mails = 0;
-  for (let i = 0; i < 6; i++) mails += (await requestReset(db, req(), { email: "sam@example.com" })).outbox.length;
+  for (let i = 0; i < 6; i++) mails += (await requestReset(db, req(), { email: "sam@example.com" }, now)).outbox.length;
   assert.equal(mails, LIMITS.mailsPerAccountPerHour, "no more reset mails than the hourly budget, whatever is asked");
   await db.close();
 });
@@ -190,11 +191,12 @@ test("a password reset ends a lockout someone else caused, and a reset without a
   const email = "owner@example.com";
   const r = await register(db, req(), { email, password: PW });
   await verifyEmail(db, req(), { token: tokenIn(r.outbox), password: PW });
-  for (let i = 0; i <= LIMITS.failuresPerAccountPerHour; i++) await code(passwordSignIn(db, req(), { email, password: "someone guessing wrong" }));
-  assert.equal(await code(passwordSignIn(db, req(), { email, password: PW })), "rate_limited", "locked out by someone else's guesses");
+  const now = Date.now() - (Date.now() % 3_600_000) + 3_600_000 + 1_800_000; // mid-hour: the hourly budget cannot roll over during the loop
+  for (let i = 0; i <= LIMITS.failuresPerAccountPerHour; i++) await code(passwordSignIn(db, req(), { email, password: "someone guessing wrong" }, now));
+  assert.equal(await code(passwordSignIn(db, req(), { email, password: PW }, now)), "rate_limited", "locked out by someone else's guesses");
   const forgot = await requestReset(db, req(), { email });
   await resetPassword(db, { token: tokenIn(forgot.outbox), password: "a brand new passphrase" });
-  assert.notEqual(await code(passwordSignIn(db, req(), { email, password: "a brand new passphrase" })), "rate_limited", "the reset ends the lockout");
+  assert.notEqual(await code(passwordSignIn(db, req(), { email, password: "a brand new passphrase" }, now)), "rate_limited", "the reset ends the lockout");
   const start = performance.now();
   for (let i = 0; i < 20; i++) assert.equal(await code(resetPassword(db, { token: "x".repeat(43), password: "a long enough password" })), "invalid_link");
   assert.ok(performance.now() - start < 1_000, "twenty bad links answered without twenty scrypt hashes");

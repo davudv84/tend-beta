@@ -9,6 +9,7 @@ import { newKey } from "./auth.ts";
 import { memoryDb } from "./db.ts";
 import { HttpError } from "./http.ts";
 import { agentByKey, control, decide, MAX_AGENTS_PER_WORKSPACE, registerAgent, revokeKey, rotateKey, setPolicy } from "./repo.ts";
+import { awayFromMinuteBoundary } from "./test-support.ts";
 
 const PAY = { tool: "wire", action: "send", resource: "ACC-1", detail: "EUR 5.00 to X" };
 const RULES = [{ tool: "wire", action: "send", effect: "approve" }, { tool: "doc", action: "read", effect: "allow" }];
@@ -258,6 +259,7 @@ test("EV-15 deny-list rules cannot be stepped around by values a consumer would 
 });
 
 test("EV-16 agents of one workspace share a request budget, so one tenant cannot monopolise the database-wide write lock; other workspaces are unaffected", async () => {
+  await awayFromMinuteBoundary(); // the budget is per calendar minute: do not let the calls straddle two of them
   const { authAgent } = await import("./agent-auth.ts");
   const db = await memoryDb();
   await db.run("INSERT INTO workspaces (id, name, created_at) VALUES ('wa', 'wa', 0), ('wb', 'wb', 0)");

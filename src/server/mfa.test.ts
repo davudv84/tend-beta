@@ -31,6 +31,8 @@ const post = () => new Request("http://tend.test/api/account/x", { method: "POST
 const get = (v: string) => new Request("http://tend.test/api/v1/state", { headers: { host: "tend.test", cookie: `${sessionCookieName()}=${v}` } });
 const code = async (p: Promise<unknown>) => { try { await p; return "ok"; } catch (e) { return (e as { code?: string }).code ?? String(e); } };
 const PW = "correct horse battery";
+/** Noon UTC tomorrow: mid-minute, mid-hour and mid-day for every rate-limit window, and never before the real clock. Tests that count across a window pass it, so the real clock crossing a boundary mid-test cannot reset a counter. */
+const midWindow = () => Math.floor(Date.now() / 86_400_000) * 86_400_000 + 86_400_000 + 12 * 3_600_000;
 async function account(db: DB, email: string) {
   const r = await register(db, post(), { email, password: PW });
   await verifyEmail(db, post(), { token: /#token=([A-Za-z0-9_-]{43})/.exec(r.outbox[0].text)![1], password: PW });
@@ -89,9 +91,10 @@ test("MFA-4 guessing codes spends the same budget as guessing passwords: it is n
   const { secret } = await db.tx((q) => startEnrollment(q, s));
   await db.tx((q) => confirmEnrollment(q, s, ref(secret, Date.now() / 1000)));
   const seen = new Set<string>();
-  for (let i = 0; i < 30; i++) seen.add(await code(passwordSignIn(db, post(), { email: "mfa4@example.com", password: PW, code: String(100000 + i) })));
+  const now = midWindow(); // not the real clock: crossing an hour boundary mid-loop reset the hourly budget and failed CI on PR 6 (15:00:00 UTC)
+  for (let i = 0; i < 30; i++) seen.add(await code(passwordSignIn(db, post(), { email: "mfa4@example.com", password: PW, code: String(100000 + i) }, now)));
   assert.ok(seen.has("rate_limited"), `wrong codes are limited per account (${[...seen].join(",")})`);
-  assert.equal(await code(passwordSignIn(db, post(), { email: "mfa4@example.com", password: PW, code: ref(secret, Date.now() / 1000 + 30) })), "rate_limited", "even the right code waits once the budget is spent");
+  assert.equal(await code(passwordSignIn(db, post(), { email: "mfa4@example.com", password: PW, code: ref(secret, now / 1000 + 30) }, now + 30_000)), "rate_limited", "even the right code waits once the budget is spent");
 });
 
 test("MFA-5 turning it off needs a valid code; production refuses setup without TEND_MFA_KEY; a tampered secret never lets anyone in", async () => {
@@ -119,7 +122,7 @@ test("MFA-6 ten wrong codes in a day lock the second factor until a password res
   const db = await memoryDb();
   const s = await account(db, "mfa6@example.com");
   const { secret } = await db.tx((q) => startEnrollment(q, s));
-  const now = Date.now();
+  const now = midWindow(); // the lock is a per-UTC-day counter: now + 30 s .. + 90 s must not straddle midnight
   await db.tx((q) => confirmEnrollment(q, s, ref(secret, now / 1000), now));
   for (let i = 0; i < 10; i++) assert.equal(await code(passwordSignIn(db, post(), { email: "mfa6@example.com", password: PW, code: String(200000 + i) }, now + 30_000)), "mfa_invalid");
   assert.equal(await code(passwordSignIn(db, post(), { email: "mfa6@example.com", password: PW, code: ref(secret, now / 1000 + 60) }, now + 60_000)), "mfa_locked", "the right code is refused once locked");

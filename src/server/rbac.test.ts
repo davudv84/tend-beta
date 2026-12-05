@@ -8,6 +8,7 @@ import { requireOperator } from "./http.ts";
 import { acceptInvitation, inviteMember, listMembers, removeMember, setMemberRole } from "./members.ts";
 import { authorize, roleChangeProblem, type Need, type Role } from "./rbac.ts";
 import { currentSession, sessionCookieName, type Session } from "./session.ts";
+import { awayFromMinuteBoundary } from "./test-support.ts";
 import { withRequestContext } from "./db-context.ts";
 
 process.env.TEND_ADMIN_TOKEN = "t".repeat(8) + "0123456789abcdefghijklmnop";
@@ -184,6 +185,7 @@ test("RBAC-9 (SF-11) the viewer sent to the client carries the member's role and
 
 test("RBAC-8 (SF-17) operator mutations are limited per account (all its sessions share one budget); reads are not counted", async () => {
   const { OPERATOR_MUTATIONS_PER_MINUTE } = await import("./http.ts");
+  await awayFromMinuteBoundary(); // the budget is per calendar minute: do not let the calls straddle two of them
   const db = await memoryDb();
   const a = await founder(db, "owner8@example.com");
   const a2 = await signIn(db, "owner8@example.com"); // a second session of the same user

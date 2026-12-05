@@ -8,6 +8,7 @@ import { memoryDb, type DB } from "./db.ts";
 import { requestAuthorization } from "./authz.ts";
 import { registerAgent, setPolicy } from "./repo.ts";
 import { authAgent } from "./agent-auth.ts";
+import { awayFromMinuteBoundary } from "./test-support.ts";
 
 const RULES = [{ tool: "send_email", action: "send", effect: "approve" }];
 const recomputes = (r: ExportRow) => r.hash === recomputeHash(r.prevHash, { seq: r.seq, id: r.id, agent_id: r.agentId, type: r.type, at: r.at, actor: r.actor, data: r.data }, r.chain);
@@ -86,6 +87,7 @@ test("AUD-X3 documented limit: a local rewrite of a customer row that recomputes
 
 test("AUD-X4 the export request: page limits are validated, and the rate limit is per account, not per session", async () => {
   const { auditExportPage, AUDIT_EXPORT_MAX_PAGE, AUDIT_EXPORTS_PER_MINUTE } = await import("./audit-export.ts");
+  await awayFromMinuteBoundary(); // the budget is per calendar minute: do not let the calls straddle two of them
   const db = await memoryDb();
   await two(db);
   const get = (s: { userId: string | null; workspace: string }, q = "") => auditExportPage(db, s, `http://tend.test/api/v1/audit${q}`).then(() => "ok", (e: { code?: string }) => e.code);
