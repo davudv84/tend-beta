@@ -16,3 +16,18 @@ npx remotion render src/index.ts tend-launch out/tend-launch.mp4
 Silent for now. Scene pacing follows the script in `vo.json` (line lengths in `src/vo-timings.json`), so a voice
 (Fish Audio or ElevenLabs) can be added later: generate one file per line, update the durations, and put an `<Audio>`
 per line in `film` (`src/scenes.tsx`). No music yet either.
+
+## `tend-film`: the single launch film (37 s)
+
+Built on the structure of Mercury's "Books" launch film (Launchscene, AI-annotated): a two-line promise, real screens
+fanned in depth, the product intro, "Introducing TEND", a dashboard click-through, three captioned feature demos, and a
+wordmark close. The code is in `src/tend-film.tsx`.
+
+- Screens: `captures/*.webp`, clicked through the read-only live demo on tendhq.dev ("Try the live demo") at 2x.
+  The demo banner and the signed-in account row are cropped off; nothing else is changed.
+- The demo's "Allow once" is disabled (read-only). Its active state and the "Allowed" toast are layers drawn over the capture.
+- Captions are the site's own lines.
+
+```bash
+npx remotion render src/index.ts tend-film out/tend-film.mp4 --color-space=bt709
+```
