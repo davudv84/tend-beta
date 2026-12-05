@@ -18,6 +18,7 @@ import { errorText } from "@/i18n/error-text";
 import { timeAgo, useNow } from "@/lib/format";
 import { useStore } from "@/lib/store";
 import type { Provider } from "@/lib/types";
+import { useCan } from "@/ui/use-can";
 
 const PROVIDERS: Provider[] = ["Anthropic", "OpenAI", "Google", "Custom"];
 
@@ -29,9 +30,9 @@ export function ConnectedAgents() {
   const agents = useMemo(() => all.filter((a) => a.origin === "connected"), [all]);
   const keys = useStore((s) => s.keys);
   const skew = useStore((s) => s.skew);
-  const canAct = useStore((s) => !!s.viewer?.canAct);
+  const canAct = useCan("manage");
   // The demo account sees everything an operator sees; its controls are shown off, and the server refuses them anyway.
-  const canChange = useStore((s) => !!s.viewer?.canAct && !s.viewer.readOnly);
+  const canChange = useCan("manage");
   const registerAgent = useStore((s) => s.registerAgent);
   const rotateKey = useStore((s) => s.rotateKey);
   const readOnly = useReadOnlyReason();

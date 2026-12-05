@@ -21,6 +21,8 @@ import { dateTime, timeAgo } from "@/lib/format";
 import { useStore } from "@/lib/store";
 import type { Agent, CheckIn, ReviewRequest } from "@/lib/types";
 import { useExperimental } from "@/ui/experimental-context";
+import { useCan } from "@/ui/use-can";
+import { canApprove } from "@/lib/can";
 
 export function AdjustmentBlock({ checkIn }: { checkIn: Pick<CheckIn, "adjustment"> }) {
   const t = useT();
@@ -51,7 +53,8 @@ export function ReviewActions({ checkIn, agent }: { checkIn: Reviewable; agent: 
   const t = useT();
   const r9 = t.reviewUi;
   const decide = useStore((s) => s.decide);
-  const canAct = useStore((s) => !!s.viewer?.canAct);
+  const canAct = useCan("operate");
+  const viewer = useStore((s) => s.viewer);
   const readOnly = useReadOnlyReason();
   const [note, setNote] = useState("");
   const [confirm, setConfirm] = useState(false);
@@ -81,7 +84,9 @@ export function ReviewActions({ checkIn, agent }: { checkIn: Reviewable; agent: 
       <div className="flex flex-wrap gap-2">
         {checkIn.adjustment || checkIn.approval ? (
           <>
-            <Button size="lg" disabled={busy} onClick={() => (permission ? setConfirm(true) : act("approved"))}><CheckIcon /> {r9.approve}</Button>
+            {canApprove(viewer, !!permission)
+              ? <Button size="lg" disabled={busy} onClick={() => (permission ? setConfirm(true) : act("approved"))}><CheckIcon /> {r9.approve}</Button>
+              : <p className="self-center text-small text-faint">{r9.grantNeedsAdmin}</p>}
             <Button size="lg" disabled={busy} variant="outline" onClick={() => act("rejected")}><XIcon /> {r9.reject}</Button>
             <Button size="lg" disabled={busy} variant="ghost" onClick={() => act("acknowledged")} className="text-muted-foreground">{r9.ackOnly}</Button>
           </>

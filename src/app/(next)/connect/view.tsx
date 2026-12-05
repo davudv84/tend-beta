@@ -25,6 +25,7 @@ import type { Provider } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { Disclosure } from "@/ui/disclosure";
 import { BackLink, Page, PageSkeleton } from "@/ui/page";
+import { useCan } from "@/ui/use-can";
 
 // Everything implemented can be connected, verified first; the status shown is the one the verification report earned.
 const CONNECTABLE = INTEGRATIONS.filter((i) => i.connect).map((i) => ({ ...i, status: statusOf(i) })).sort((a, b) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status));
@@ -51,7 +52,7 @@ export default function View() {
   const t = useT();
   const ready = useStore((s) => s.ready);
   const status = useStore((s) => s.status);
-  const canAct = useStore((s) => !!s.viewer?.canAct);
+  const canAct = useCan("manage");
   const readOnly = useReadOnlyReason();
   const provider = useSearchParams().get("provider");
   // Claude Code and Cursor connect through their own hooks, on a page of their own.

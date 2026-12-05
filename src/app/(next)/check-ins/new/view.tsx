@@ -19,6 +19,7 @@ import { ADJUSTMENT_KINDS, ANSWERS, needsReview, parseCheckIn, PROTOCOL, QUESTIO
 import { useAgent, useStore } from "@/lib/store";
 import type { AdjustmentKind, Answer, QuestionId } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { useCan } from "@/ui/use-can";
 
 type Draft = { answer: Answer | ""; confidence: number; explanation: string; explain: boolean };
 
@@ -31,7 +32,7 @@ export default function View() {
   const router = useRouter();
   const agents = useStore((s) => s.agents);
   const compose = useStore((s) => s.composeCheckIn);
-  const canAct = useStore((s) => !!s.viewer?.canAct);
+  const canAct = useCan("operate");
   const readOnly = useReadOnlyReason();
   const [sending, setSending] = useState(false);
   const [agentId, setAgentId] = useState(() => {

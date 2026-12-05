@@ -18,6 +18,7 @@ import type { Agent } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { AgentFigure } from "@/sanctuary/figure";
 import { useExperimental } from "@/ui/experimental-context";
+import { useCan } from "@/ui/use-can";
 
 export type StateCode = keyof Dict["state"]["describe"];
 
@@ -47,7 +48,7 @@ export function Gated({ allowed, reason, children }: { allowed: boolean; reason:
 export function useReadOnlyReason() {
   const t = useT();
   const viewer = useStore((s) => s.viewer);
-  return viewer?.readOnly ? t.common.readOnlyDemo : viewer?.public ? t.common.readOnlyPublic : t.common.readOnlySignIn;
+  return viewer?.readOnly ? t.common.readOnlyDemo : viewer?.public ? t.common.readOnlyPublic : viewer?.canAct ? t.common.readOnlyRole : t.common.readOnlySignIn;
 }
 
 /** The floating panel for one agent, drawn beside its figure. Not a modal: the scene stays live. */
@@ -63,7 +64,7 @@ export function AgentCallout({ agent, where, state, onClose, className, style, i
   const requests = useStore((s) => s.requests);
   const taskEvents = useStore((s) => s.taskEvents);
   const ask = useStore((s) => s.asks[agent.id]);
-  const canAct = useStore((s) => !!s.viewer?.canAct);
+  const canAct = useCan("operate");
   const skew = useStore((s) => s.skew);
   const requestCheckIn = useStore((s) => s.requestCheckIn);
   const setPaused = useStore((s) => s.setPaused);

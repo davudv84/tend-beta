@@ -20,6 +20,7 @@ import { FirstRun } from "@/ui/first-run";
 import { Page, PageSkeleton } from "@/ui/page";
 import { Card, CardHeader, TextLink, buttonClass } from "@/ui/primitives";
 import { useRuns } from "@/ui/use-runs";
+import { useCan } from "@/ui/use-can";
 
 const DAY = 86_400_000;
 /** On Overview only the first few waiting requests are shown in full; the rest are one click away in Approvals. */
@@ -36,6 +37,7 @@ export default function View() {
   const ready = useStore((s) => s.ready);
   const status = useStore((s) => s.status);
   const canAct = useStore((s) => !!s.viewer?.canAct);
+  const canRun = useCan("operate");
   const agents = useStore((s) => s.agents);
   const authorizations = useStore((s) => s.authorizations);
   const checkIns = useStore((s) => s.checkIns);
@@ -45,7 +47,7 @@ export default function View() {
   const now = useNow() + skew;
 
   const real = useMemo(() => realAssistants(agents), [agents]);
-  const runs = useRuns(useMemo(() => real.map((a) => a.id), [real]), ready && canAct);
+  const runs = useRuns(useMemo(() => real.map((a) => a.id), [real]), ready && canRun);
   const queue = useMemo(() => homeQueue(agents, authorizations, now), [agents, authorizations, now]);
   const ordered = useMemo(() => orderAssistants(agents, runs, queue.waiting), [agents, runs, queue.waiting]);
   const events = useMemo(() => byAction(timeline(checkIns, log, taskEvents).filter(visibleAgent(agents, false)).filter((e) => e.kind !== "check_in" && e.kind !== "task" || outcomeOf(e))), [checkIns, log, taskEvents, agents]);

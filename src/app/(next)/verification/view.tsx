@@ -12,6 +12,7 @@ import { Page, PageSkeleton } from "@/ui/page";
 import { Badge, Card } from "@/ui/primitives";
 import { useRunsWithReload } from "@/ui/use-runs";
 import { useUiPrefs } from "@/ui/prefs-context";
+import { useCan } from "@/ui/use-can";
 
 /** What Tend has actually checked, per agent. A policy existing is never shown as protection. */
 export default function View() {
@@ -20,7 +21,7 @@ export default function View() {
   const [prefs] = useUiPrefs();
   const ready = useStore((s) => s.ready);
   const status = useStore((s) => s.status);
-  const canAct = useStore((s) => !!s.viewer?.canAct);
+  const canAct = useCan("operate");
   const agents = useStore((s) => s.agents);
   const connected = useMemo(() => realAssistants(agents).filter((a) => a.origin === "connected"), [agents]);
   const { runs } = useRunsWithReload(useMemo(() => connected.map((a) => a.id), [connected]), ready && canAct);
