@@ -1,173 +1,175 @@
 import React from "react";
 import { AbsoluteFill } from "remotion";
-import { BlurIn, C, Center, Mark, Pill, Scene, SelectBox, Terminal, Thread, Wordmark, WordSwap, FlipPill, Roll } from "./kit";
-import { ApprovalCard, at, CtaScene, Diagram, film, FocusLine, H, KeyGlyph, LogScene } from "./scenes";
+import { BlurIn, C, Center, Cursor, Hi, Logo, Pill, Scene, Screen, SelectBox, Terminal, Thread, WordSwap } from "./kit";
+import { at, CtaScene, film, FocusLine, G, H, KeyGlyph, LogStack, Side } from "./scenes";
 
 const Float: React.FC<{ x: number; y: number; t: number; children: React.ReactNode }> = ({ x, y, t, children }) => (
   <div style={{ position: "absolute", left: x, top: y }}><BlurIn at={t} y={30}>{children}</BlurIn></div>
 );
+const Top: React.FC<{ t?: number; size?: number; children: React.ReactNode }> = ({ t = 0, size = 72, children }) => (
+  <AbsoluteFill style={{ alignItems: "center", top: 96 }}><BlurIn at={t}><H size={size}>{children}</H></BlurIn></AbsoluteFill>
+);
+const At: React.FC<{ x: number; y: number; children: React.ReactNode }> = ({ x, y, children }) => <div style={{ position: "absolute", left: x, top: y }}>{children}</div>;
 
-// 1 — Launch film: the whole product in about 40 seconds.
+// Regions of the real screens (fractions of each screenshot), measured from public/screens.
+const ASK = { allow: [0.16, 0.7], deny: [0.42, 0.7], exact: [0.035, 0.39, 0.93, 0.13], note: [0.03, 0.79, 0.9, 0.07] } as const;
+const CARD = { exact: [0.018, 0.232, 0.964, 0.093], action: [0.012, 0.748, 0.3, 0.045] } as const;
+const POLICY = { allowNotes: [0.034, 0.768, 0.087, 0.053], allowRead: [0.034, 0.92, 0.087, 0.053], ask: [0.126, 0.385, 0.14, 0.053], never: [0.272, 0.615, 0.092, 0.053] } as const;
+const hi = (r: readonly number[], t: number, until?: number) => <Hi x={r[0]} y={r[1]} w={r[2]} h={r[3]} at={t} until={until} />;
+
+// 1 — Launch film: the whole product.
 export const Hero = film("hero", [["send", "change", "spend"], ["nobody"], ["meet"], ["asks"], ["allow"], ["ask"], ["never"], ["log"], ["local"], ["cta"]], [
   (g) => (
-    <Scene dur={g.dur} dark>
-      <Float x={250} y={250} t={g.marks[0] + 6}><Pill tone="ghost" isMono>send_email</Pill></Float>
-      <Float x={1380} y={330} t={g.marks[1]}><Pill tone="ghost" isMono>update_record</Pill></Float>
-      <Float x={360} y={760} t={g.marks[2]}><Pill tone="ghost" isMono>pay_invoice</Pill></Float>
+    <Scene dur={g.dur}>
+      <Float x={250} y={250} t={g.marks[0] + 6}><Pill isMono>send_email</Pill></Float>
+      <Float x={1380} y={330} t={g.marks[1]}><Pill isMono>update_record</Pill></Float>
+      <Float x={360} y={760} t={g.marks[2]}><Pill isMono>pay_invoice</Pill></Float>
       <Center>
-        <BlurIn at={0}><div style={{ fontSize: 46, color: C.mute, marginBottom: 30 }}>Your AI agent can</div></BlurIn>
+        <BlurIn><div style={{ fontSize: 46, color: C.mute, marginBottom: 30 }}>Your AI agent can</div></BlurIn>
         <SelectBox at={g.marks[0]}><WordSwap words={["Send.", "Change.", "Spend."]} marks={g.marks} size={190} style={{ width: 820 }} /></SelectBox>
       </Center>
     </Scene>
   ),
   (g) => (
-    <Scene dur={g.dur} dark glow={C.amber}>
-      <Thread at={0} frames={36} y={760} amp={50} color={C.amber} />
-      <Center><BlurIn at={g.marks[0]}><H size={170}>Nobody checks <span style={{ color: C.amber }}>first.</span></H></BlurIn></Center>
-    </Scene>
-  ),
-  (g) => (
-    <Scene dur={g.dur} dark>
-      <Thread at={0} frames={20} y={540} amp={30} />
-      <Center style={{ flexDirection: "row", gap: 56 }}>
-        <Mark size={230} at={g.marks[0] - 6} />
-        <BlurIn at={g.marks[0] + 14}><Wordmark size={190} dark /></BlurIn>
-      </Center>
-      <AbsoluteFill style={{ alignItems: "center", top: 780 }}><BlurIn at={g.marks[0] + 26}><Pill tone="ghost">A checkpoint for what your agent does</Pill></BlurIn></AbsoluteFill>
+    <Scene dur={g.dur} light>
+      <Thread frames={36} y={760} amp={50} />
+      <Center><BlurIn at={g.marks[0]}><H size={170}>Nobody checks first.</H></BlurIn></Center>
     </Scene>
   ),
   (g) => (
     <Scene dur={g.dur}>
-      <AbsoluteFill style={{ alignItems: "center", top: 120 }}><BlurIn><H size={68}>Before a tool runs, your agent asks.</H></BlurIn></AbsoluteFill>
-      <Diagram line1={at(g, 0, 0.2)} branches={at(g, 0, 0.55)} />
+      <Center><Logo size={210} at={g.marks[0] - 8} /></Center>
+      <AbsoluteFill style={{ alignItems: "center", top: 790 }}><BlurIn at={g.marks[0] + 24}><Pill>A checkpoint between your agent and what it can do</Pill></BlurIn></AbsoluteFill>
     </Scene>
   ),
   (g) => (
     <Scene dur={g.dur}>
-      <Side title={<span style={{ color: C.green }}>Allow.</span>} sub="Your rule says it's fine." t={g.marks[0]} />
-      <div style={{ position: "absolute", left: 980, top: 330 }}>
-        <BlurIn at={g.marks[0] + 6}>
-          <div style={{ background: C.card, borderRadius: 32, padding: 44, width: 760, boxShadow: "0 30px 70px rgba(60,48,30,.12)" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span style={{ fontFamily: "monospace", fontSize: 44 }}>read_ticket</span>
-              <FlipPill at={at(g, 0, 0.45)} a={["neutral", "Checking rule"]} b={["green", "Allowed"]} />
-            </div>
-            <div style={{ marginTop: 34, paddingTop: 26, borderTop: "1.5px solid rgba(17,16,14,.07)", fontSize: 30, color: C.mute }}>
-              Rule · <span style={{ fontFamily: "monospace", color: C.text }}>read_ticket:read:allow</span>
-            </div>
-          </div>
-        </BlurIn>
-      </div>
+      <Top>Before a tool runs, your agent asks <G>TEND.</G></Top>
+      <At x={310} y={230}><Screen shot="overview" w={1300} at={4} tilt={[32, 0, 0]} rest={[10, 0, 0]} zoom={[[0, 1, 0.5, 0.2], [g.dur, 1.08, 0.5, 0.2]]} /></At>
     </Scene>
   ),
   (g) => (
     <Scene dur={g.dur}>
-      <Side title={<span style={{ color: "#b46a1c" }}>Ask me.</span>} sub="You see the exact action." t={g.marks[0]} />
-      <div style={{ position: "absolute", left: 900, top: 250 }}>
-        <BlurIn at={g.marks[0] + 4}><ApprovalCard width={840} to={at(g, 0, 0.35)} subject={at(g, 0, 0.45)} click={at(g, 0, 0.66)} /></BlurIn>
-      </div>
+      <Side title={<G>Allow.</G>} sub="Your rule says it's fine." t={g.marks[0]} />
+      <At x={980} y={150}>
+        <Screen shot="policy" w={820} at={g.marks[0] + 4} zoom={[[at(g, 0, 0.15), 1, 0.2, 0.85], [at(g, 0, 0.45), 1.35, 0.2, 0.85]]}>
+          {hi(POLICY.allowNotes, at(g, 0, 0.45))}{hi(POLICY.allowRead, at(g, 0, 0.55))}
+        </Screen>
+      </At>
     </Scene>
   ),
+  (g) => {
+    const click = at(g, 0, 0.66);
+    return (
+      <Scene dur={g.dur}>
+        <Side title="Ask me." sub="You see the exact request." t={g.marks[0]} />
+        <At x={980} y={140}>
+          <Screen shot="ask" w={820} at={g.marks[0] + 4}>
+            {hi(ASK.exact, at(g, 0, 0.3), click - 14)}
+            <Cursor from={[760, 760]} to={[ASK.allow[0] * 820, ASK.allow[1] * 697]} at={click - 22} click={click} />
+          </Screen>
+        </At>
+        <At x={1040} y={870}><Screen shot="decide" w={700} at={click + 8} tilt={[0, 0, 0]} radius={14} /></At>
+      </Scene>
+    );
+  },
   (g) => (
-    <Scene dur={g.dur} dark glow={C.red}>
-      <Side title={<>Never.</>} sub="Blocked, every time." t={g.marks[0]} dark />
-      <div style={{ position: "absolute", left: 1000, top: 300, display: "flex", flexDirection: "column", gap: 26 }}>
-        {[0, 1, 2].map((i) => <Attempt key={i} t={g.marks[0] + 10 + i * 14} />)}
-      </div>
+    <Scene dur={g.dur}>
+      <Side title="Never." sub="Blocked, every time." t={g.marks[0]} />
+      <At x={860} y={220}>
+        <Screen shot="blocked" w={1000} at={g.marks[0] + 2} zoom={[[g.marks[0] + 14, 1, 0.63, 0.68], [g.marks[0] + 44, 1.5, 0.63, 0.68]]}>
+          <Hi x={0.598} y={0.445} w={0.072} h={0.5} at={g.marks[0] + 46} />
+        </Screen>
+      </At>
     </Scene>
   ),
-  (g) => <LogScene g={g} />,
+  (g) => <LogStack g={g} title={<>Every decision,<br /><G>logged.</G></>} />,
   (g) => (
-    <FocusLine g={g} parts={[
+    <FocusLine light g={g} parts={[
       [g.marks[0], <>Runs on your<br />own computer.</>],
-      [at(g, 0, 0.45), <>Your API keys<br /><span style={{ color: C.sage }}>never reach TEND.</span></>],
+      [at(g, 0, 0.45), <>Your API keys<br />never reach TEND.</>],
     ]} />
   ),
   (g) => <CtaScene g={g} />,
 ]);
 
-const Side: React.FC<{ title: React.ReactNode; sub: string; t: number; dark?: boolean }> = ({ title, sub, t, dark }) => (
-  <div style={{ position: "absolute", left: 150, top: 380 }}>
-    <BlurIn at={t - 4}><H size={190}>{title}</H></BlurIn>
-    <BlurIn at={t + 10}><div style={{ fontSize: 46, color: dark ? C.mute : C.mute, marginTop: 24 }}>{sub}</div></BlurIn>
-  </div>
-);
-
-const Attempt: React.FC<{ t: number }> = ({ t }) => (
-  <BlurIn at={t} y={20}>
-    <div style={{ width: 700, display: "flex", justifyContent: "space-between", alignItems: "center", padding: "30px 38px", borderRadius: 26, background: C.ink2, border: "1.5px solid rgba(236,229,214,.12)" }}>
-      <span style={{ fontFamily: "monospace", fontSize: 38, color: C.cream }}>delete_record</span>
-      <FlipPill at={t + 12} a={["dark", "Checking rule"]} b={["red", "Blocked"]} />
-    </div>
-  </BlurIn>
-);
-
 // 2 — Feature film: Ask me first.
 export const AskMe = film("askme", [["some"], ["stops"], ["exact"], ["once"], ["no"], ["cta"]], [
   (g) => (
-    <Scene dur={g.dur} dark glow={C.amber}>
-      <Float x={220} y={200} t={4}><Pill tone="ghost" isMono>send_email</Pill></Float>
-      <Float x={1400} y={260} t={10}><Pill tone="ghost" isMono>pay_invoice</Pill></Float>
-      <Float x={1250} y={800} t={16}><Pill tone="ghost" isMono>delete_record</Pill></Float>
-      <Thread at={0} frames={40} y={700} amp={40} color={C.amber} />
-      <Center><BlurIn at={g.marks[0]}><H size={130} style={{ textAlign: "center" }}>Some actions shouldn't<br /><span style={{ color: C.amber }}>run on their own.</span></H></BlurIn></Center>
+    <Scene dur={g.dur}>
+      <Float x={220} y={200} t={4}><Pill isMono>send_email</Pill></Float>
+      <Float x={1400} y={260} t={10}><Pill isMono>pay_invoice</Pill></Float>
+      <Float x={1250} y={800} t={16}><Pill isMono>delete_record</Pill></Float>
+      <Thread frames={40} y={700} amp={40} />
+      <Center><BlurIn at={g.marks[0]}><H size={130} style={{ textAlign: "center" }}>Some actions shouldn't<br /><G>run on their own.</G></H></BlurIn></Center>
+    </Scene>
+  ),
+  (g) => (
+    <Scene dur={g.dur} light>
+      <Top>Your agent stops, and asks you.</Top>
+      <At x={140} y={270}><Screen shot="approvals" w={1220} at={4} tilt={[26, -10, 0]} rest={[6, -6, 0]} /></At>
+      <At x={1450} y={220}><Screen shot="phone" w={320} at={18} tilt={[20, 14, 0]} rest={[4, -4, 0]} radius={40} /></At>
     </Scene>
   ),
   (g) => (
     <Scene dur={g.dur}>
-      <AbsoluteFill style={{ alignItems: "center", top: 120 }}><BlurIn><H size={68}>Your agent stops, and asks you.</H></BlurIn></AbsoluteFill>
-      <Diagram line1={at(g, 0, 0.15)} branches={at(g, 0, 0.6)} travel />
+      <Top t={g.marks[0]}>The exact request.</Top>
+      <At x={310} y={240}>
+        <Screen shot="card" w={1300} at={g.marks[0] + 6} zoom={[[at(g, 0, 0.2), 1, 0, 0.28], [at(g, 0, 0.5), 1.2, 0, 0.28]]}>
+          {hi(CARD.exact, at(g, 0, 0.5))}
+        </Screen>
+      </At>
     </Scene>
   ),
-  (g) => (
-    <Scene dur={g.dur}>
-      <AbsoluteFill style={{ alignItems: "center", top: 110 }}><BlurIn at={g.marks[0]}><H size={76}>The exact action.</H></BlurIn></AbsoluteFill>
-      <Center style={{ top: 70 }}><BlurIn at={g.marks[0] + 8}><ApprovalCard to={at(g, 0, 0.3)} subject={at(g, 0, 0.62)} /></BlurIn></Center>
-    </Scene>
-  ),
-  (g) => (
-    <Scene dur={g.dur}>
-      <div style={{ position: "absolute", left: 120, top: 260 }}><ApprovalCard width={820} click={at(g, 0, 0.12)} /></div>
-      <div style={{ position: "absolute", left: 1100, top: 270 }}>
-        <BlurIn at={at(g, 0, 0.15)}><div style={{ fontSize: 34, color: C.mute }}>Runs</div></BlurIn>
-        <Roll from={0} to={1} at={at(g, 0, 0.25)} frames={18} size={190} color={C.text} />
-        <BlurIn at={at(g, 0, 0.6)} style={{ marginTop: 60 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 22 }}>
-            <span style={{ fontSize: 34, color: C.mute }}>Run it again?</span>
-            <FlipPill at={at(g, 0, 0.7)} a={["neutral", "Checking"]} b={["red", "Used · never twice"]} />
-          </div>
-        </BlurIn>
-      </div>
-    </Scene>
-  ),
-  (g) => (
-    <Scene dur={g.dur} dark glow={C.red}>
-      <div style={{ position: "absolute", left: 150, top: 390 }}><BlurIn at={g.marks[0] - 4}><H size={118}>Say no.<br /><span style={{ color: C.mute }}>Nothing runs.</span></H></BlurIn></div>
-      <div style={{ position: "absolute", left: 980, top: 270 }}><BlurIn at={g.marks[0]}><ApprovalCard dark width={800} to={-99} subject={-99} decline={at(g, 0, 0.35)} /></BlurIn></div>
-    </Scene>
-  ),
+  (g) => {
+    const click = at(g, 0, 0.15);
+    return (
+      <Scene dur={g.dur}>
+        <At x={120} y={190}>
+          <Screen shot="ask" w={820} at={-10} tilt={[0, 0, 0]}>
+            <Cursor from={[760, 760]} to={[ASK.allow[0] * 820, ASK.allow[1] * 697]} at={click - 20} click={click} />
+          </Screen>
+        </At>
+        <At x={1040} y={210}><BlurIn at={click + 4}><H size={110}>Runs once.<br /><G>Never twice.</G></H></BlurIn></At>
+        <At x={1040} y={560}><Screen shot="decide" w={740} at={click + 10} tilt={[0, 0, 0]} radius={14} /></At>
+        <At x={1040} y={760}><Screen shot="ran" w={780} at={at(g, 0, 0.5)} tilt={[0, 0, 0]} radius={14} /></At>
+      </Scene>
+    );
+  },
+  (g) => {
+    const click = at(g, 0, 0.3);
+    return (
+      <Scene dur={g.dur} light>
+        <At x={140} y={400}><BlurIn at={g.marks[0] - 4}><H size={120}>Say no.<br />Nothing runs.</H></BlurIn></At>
+        <At x={1000} y={190}>
+          <Screen shot="ask" w={800} at={g.marks[0]} tilt={[0, 0, 0]}>
+            <Cursor from={[760, 760]} to={[ASK.deny[0] * 800, ASK.deny[1] * 680]} at={click - 20} click={click} />
+            {hi(ASK.note, click + 10)}
+          </Screen>
+        </At>
+      </Scene>
+    );
+  },
   (g) => <CtaScene g={g} line="Ask me first." />,
 ]);
 
 // 3 — Feature film: your computer, your keys.
 export const Keys = film("keys", [["where"], ["stay"], ["local"], ["never"], ["log"], ["rules"], ["cta"]], [
   (g) => (
-    <Scene dur={g.dur} dark>
+    <Scene dur={g.dur}>
       <Center style={{ gap: 70 }}>
         <SelectBox at={2}><div style={{ padding: "40px 30px" }}><KeyGlyph size={260} /></div></SelectBox>
         <BlurIn at={g.marks[0]}><H size={110}>Where do your agent's keys live?</H></BlurIn>
       </Center>
     </Scene>
   ),
+  (g) => <FocusLine light g={g} parts={[[g.marks[0], <>With TEND, they<br />stay with you.</>]]} />,
   (g) => (
-    <FocusLine g={g} parts={[[g.marks[0], <>With TEND, they<br /><span style={{ color: C.sage }}>stay with you.</span></>]]} />
-  ),
-  (g) => (
-    <Scene dur={g.dur} dark>
-      <AbsoluteFill style={{ alignItems: "center", top: 110 }}><BlurIn at={g.marks[0]}><H size={80}>Runs on your own computer.</H></BlurIn></AbsoluteFill>
+    <Scene dur={g.dur}>
+      <Top t={g.marks[0]} size={80}>Runs on your own computer.</Top>
       <Center style={{ top: 90 }}>
-        <div style={{ position: "relative", padding: 50, borderRadius: 48, border: `3px dashed ${C.sage}66` }}>
-          <div style={{ position: "absolute", top: -26, left: 50 }}><Pill tone="dark" size={26}>Your computer</Pill></div>
+        <div style={{ position: "relative", padding: 50, borderRadius: 48, border: `3px dashed ${C.green}88` }}>
+          <div style={{ position: "absolute", top: -26, left: 50 }}><Pill size={26} style={{ background: C.bg }}>Your computer</Pill></div>
           <Terminal at={g.marks[0] + 10} width={1000} />
         </div>
       </Center>
@@ -175,26 +177,32 @@ export const Keys = film("keys", [["where"], ["stay"], ["local"], ["never"], ["l
   ),
   (g) => (
     <Scene dur={g.dur}>
-      <AbsoluteFill style={{ alignItems: "center", top: 120 }}><BlurIn at={g.marks[0]}><H size={76}>Only the action reaches TEND.</H></BlurIn></AbsoluteFill>
-      <Diagram line1={at(g, 0, 0.4)} branches={9999} travel />
-      <div style={{ position: "absolute", left: 210, top: 690 }}>
-        <BlurIn at={at(g, 0, 0.1)}><Pill size={28} style={{ gap: 16 }}><KeyGlyph size={56} color={C.text} />API key · stays with the agent</Pill></BlurIn>
-      </div>
+      <Top t={g.marks[0]}>Only the action reaches <G>TEND.</G></Top>
+      <AbsoluteFill style={{ alignItems: "center", top: 196 }}>
+        <BlurIn at={at(g, 0, 0.15)}><Pill size={26} style={{ gap: 16 }}><KeyGlyph size={52} />Your API key stays with your agent</Pill></BlurIn>
+      </AbsoluteFill>
+      <At x={340} y={290}>
+        <Screen shot="card" w={1240} at={g.marks[0] + 6}>
+          {hi(CARD.exact, at(g, 0, 0.35))}{hi(CARD.action, at(g, 0, 0.6))}
+        </Screen>
+      </At>
     </Scene>
   ),
-  (g) => <LogScene g={g} title={<>Every decision,<br /><span style={{ color: C.sage }}>on your machine.</span></>} />,
+  (g) => <LogStack g={g} title={<>Every decision,<br /><G>on your machine.</G></>} />,
   (g) => (
     <Scene dur={g.dur}>
-      <Center style={{ gap: 60 }}>
-        <div style={{ display: "flex", gap: 34 }}>
-          <BlurIn at={at(g, 0, 0)}><Pill tone="green" size={64}>Allow</Pill></BlurIn>
-          <BlurIn at={at(g, 0, 0.2)}><Pill tone="amber" size={64}>Ask me</Pill></BlurIn>
-          <BlurIn at={at(g, 0, 0.42)}><Pill tone="red" size={64}>Never</Pill></BlurIn>
-        </div>
-        <BlurIn at={at(g, 0, 0.68)}><H size={150}>Your rules.</H></BlurIn>
-      </Center>
+      <At x={140} y={250}>
+        {[["Allow.", 0], ["Ask me.", 0.2], ["Never.", 0.42]].map(([w, s]) => (
+          <BlurIn key={w as string} at={at(g, 0, s as number)}><H size={130}>{w}</H></BlurIn>
+        ))}
+        <BlurIn at={at(g, 0, 0.68)} style={{ marginTop: 30 }}><H size={130}><G>Your rules.</G></H></BlurIn>
+      </At>
+      <At x={1000} y={160}>
+        <Screen shot="policy" w={800} at={4}>
+          {hi(POLICY.allowNotes, at(g, 0, 0))}{hi(POLICY.ask, at(g, 0, 0.2))}{hi(POLICY.never, at(g, 0, 0.42))}
+        </Screen>
+      </At>
     </Scene>
   ),
   (g) => <CtaScene g={g} />,
 ]);
-
