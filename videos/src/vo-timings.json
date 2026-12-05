@@ -1,0 +1,133 @@
+{
+ "hero": [
+  {
+   "key": "send",
+   "file": "vo/hero-send.wav",
+   "dur": 2.133
+  },
+  {
+   "key": "change",
+   "file": "vo/hero-change.wav",
+   "dur": 1.088
+  },
+  {
+   "key": "spend",
+   "file": "vo/hero-spend.wav",
+   "dur": 0.917
+  },
+  {
+   "key": "nobody",
+   "file": "vo/hero-nobody.wav",
+   "dur": 1.493
+  },
+  {
+   "key": "meet",
+   "file": "vo/hero-meet.wav",
+   "dur": 0.981
+  },
+  {
+   "key": "asks",
+   "file": "vo/hero-asks.wav",
+   "dur": 4.693
+  },
+  {
+   "key": "allow",
+   "file": "vo/hero-allow.wav",
+   "dur": 1.877
+  },
+  {
+   "key": "ask",
+   "file": "vo/hero-ask.wav",
+   "dur": 3.136
+  },
+  {
+   "key": "never",
+   "file": "vo/hero-never.wav",
+   "dur": 1.749
+  },
+  {
+   "key": "log",
+   "file": "vo/hero-log.wav",
+   "dur": 1.92
+  },
+  {
+   "key": "local",
+   "file": "vo/hero-local.wav",
+   "dur": 3.904
+  },
+  {
+   "key": "cta",
+   "file": "vo/hero-cta.wav",
+   "dur": 3.072
+  }
+ ],
+ "askme": [
+  {
+   "key": "some",
+   "file": "vo/askme-some.wav",
+   "dur": 1.941
+  },
+  {
+   "key": "stops",
+   "file": "vo/askme-stops.wav",
+   "dur": 2.411
+  },
+  {
+   "key": "exact",
+   "file": "vo/askme-exact.wav",
+   "dur": 5.845
+  },
+  {
+   "key": "once",
+   "file": "vo/askme-once.wav",
+   "dur": 2.923
+  },
+  {
+   "key": "no",
+   "file": "vo/askme-no.wav",
+   "dur": 1.643
+  },
+  {
+   "key": "cta",
+   "file": "vo/askme-cta.wav",
+   "dur": 3.243
+  }
+ ],
+ "keys": [
+  {
+   "key": "where",
+   "file": "vo/keys-where.wav",
+   "dur": 1.621
+  },
+  {
+   "key": "stay",
+   "file": "vo/keys-stay.wav",
+   "dur": 1.579
+  },
+  {
+   "key": "local",
+   "file": "vo/keys-local.wav",
+   "dur": 1.813
+  },
+  {
+   "key": "never",
+   "file": "vo/keys-never.wav",
+   "dur": 3.797
+  },
+  {
+   "key": "log",
+   "file": "vo/keys-log.wav",
+   "dur": 2.901
+  },
+  {
+   "key": "rules",
+   "file": "vo/keys-rules.wav",
+   "dur": 2.176
+  },
+  {
+   "key": "cta",
+   "file": "vo/keys-cta.wav",
+   "dur": 3.072
+  }
+ ]
+}

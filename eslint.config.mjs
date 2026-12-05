@@ -17,6 +17,8 @@ const eslintConfig = defineConfig([
     "scripts/verify/frameworks/node_modules/**",
     // Red-team harness: an adversarial repro script (redteam/attacks.ts) and its report, not part of the app.
     "redteam/**",
+    // Launch films: a separate Remotion project with its own package.json (videos/README.md).
+    "videos/**",
     // Local data and tool state, never part of the app.
     ".data/**",
     "**/.claude-flow/**",

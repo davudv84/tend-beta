@@ -1,0 +1,33 @@
+{
+  "hero": [
+    ["send", "Your AI agent can send emails."],
+    ["change", "Change records."],
+    ["spend", "Spend money."],
+    ["nobody", "And nobody checks first."],
+    ["meet", "Meet Tend."],
+    ["asks", "Before a tool runs, your agent asks Tend. And Tend answers one of three ways."],
+    ["allow", "Allow. Your rule says it's fine."],
+    ["ask", "Ask me. You see the exact action, and approve it once."],
+    ["never", "Never. Blocked, every time."],
+    ["log", "Every decision is written to a log."],
+    ["local", "It runs on your own computer. Your API keys never reach Tend."],
+    ["cta", "Try it in five minutes, at tend H Q dot dev."]
+  ],
+  "askme": [
+    ["some", "Some actions shouldn't run on their own."],
+    ["stops", "With Tend, your agent stops, and asks you."],
+    ["exact", "You see the exact action. An email to client ten forty-two. Subject: Invoice forty-two."],
+    ["once", "Approve it once, and it runs once. Never twice."],
+    ["no", "Say no, and nothing runs."],
+    ["cta", "Tend. Ask me first. At tend H Q dot dev."]
+  ],
+  "keys": [
+    ["where", "Where do your agent's keys live?"],
+    ["stay", "With Tend, they stay with you."],
+    ["local", "Tend runs on your own computer."],
+    ["never", "Your API keys never reach Tend. Only the action does."],
+    ["log", "Every decision is written to a log, on your machine."],
+    ["rules", "Allow. Ask me. Never. Your rules."],
+    ["cta", "Try it in five minutes, at tend H Q dot dev."]
+  ]
+}
