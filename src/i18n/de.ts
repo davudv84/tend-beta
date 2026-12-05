@@ -134,6 +134,7 @@ export const de: Dict = {
       operator_required: "Melden Sie sich als Admin an, um Änderungen vorzunehmen. Besucher haben nur Lesezugriff.",
       bad_origin: "Anfragen von anderen Websites sind nicht erlaubt.",
       rate_limited: "Zu viele Anfragen. Bitte warten Sie einen Moment und versuchen Sie es erneut.",
+      database_busy: "Der Server ist ausgelastet. Es wurde nichts ausgeführt. Bitte versuchen Sie es gleich noch einmal.",
       invalid_token: "Dieses Admin-Token ist ungültig.",
       session_not_kept: "Das Token wurde akzeptiert, aber dieser Browser hat die Anmeldung nicht behalten. Safari speichert sichere Cookies nicht über einfaches http://. Öffnen Sie TEND über https oder auf einem für den lokalen Gebrauch gestarteten Server (siehe docs/manual-testing.md).",
       internal_error: "Auf dem Server ist ein Fehler aufgetreten.",

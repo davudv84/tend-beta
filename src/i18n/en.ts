@@ -140,6 +140,7 @@ export const en = {
       operator_required: "Sign in as an operator to make changes. Visitors have read-only access.",
       bad_origin: "Cross-site requests are not allowed.",
       rate_limited: "Too many requests. Wait a moment and try again.",
+      database_busy: "The server is busy. Nothing was done. Try again shortly.",
       invalid_token: "That admin token isn’t valid.",
       session_not_kept: "The token was accepted, but this browser did not keep the sign-in. Safari does not store secure cookies on plain http://. Open TEND over https, or on a server started for local use (see docs/manual-testing.md).",
       internal_error: "Something went wrong on the server.",
