@@ -7,6 +7,7 @@ import { clock } from "@/lib/format";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import type { Place } from "@/sanctuary/occupancy";
+import { useCan } from "@/ui/use-can";
 
 const EASE = [0.2, 0, 0, 1] as const;
 
@@ -25,7 +26,7 @@ export function Intro({ onPlace, onSelect }: { place?: Place; onPlace: (p: Place
   const taskEvents = useStore((s) => s.taskEvents);
   const checkIns = useStore((s) => s.checkIns);
   const requests = useStore((s) => s.requests);
-  const canAct = useStore((s) => !!s.viewer?.canAct);
+  const canAct = useCan("operate");
   const [step, setStep] = useState(0);
   // Restarting the tour starts it from the beginning.
   const visible = ready && welcomed && !done;

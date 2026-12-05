@@ -49,7 +49,7 @@ export function RequestCardView({
   /** The exact content being decided; `mono` for a command, path or address as written. */
   exact?: { label: string; text: string; mono: boolean };
   /** Every other argument the request carries, so what decided the rules is on screen too (hidden characters are already shown as <U+XXXX>). */
-  args?: { label: string; text: string };
+  args?: { label: string; text: string; /** Shown when the arguments are shortened. */ note?: string };
   item?: { label: string; value: string };
   why?: { label: string; value: string };
   warning?: string;
@@ -91,7 +91,8 @@ export function RequestCardView({
       {args && (
         <>
           <p className="mt-4 text-caption text-faint">{args.label}</p>
-          <pre className="mt-2 max-h-48 overflow-y-auto rounded-2xl bg-sunken px-5 py-3 font-mono text-[13px] break-words whitespace-pre-wrap [overflow-wrap:anywhere]">{args.text}</pre>
+          {args.text && <pre className="mt-2 max-h-48 overflow-y-auto rounded-2xl bg-sunken px-5 py-3 font-mono text-[13px] break-words whitespace-pre-wrap [overflow-wrap:anywhere]">{args.text}</pre>}
+          {args.note && <p role="note" className="mt-2 text-small font-medium text-clay">{args.note}</p>}
         </>
       )}
 

@@ -190,6 +190,8 @@ export interface Authorization {
   exact?: string;
   /** The other arguments the request carries, as `name: value` lines (hidden characters shown as <U+XXXX>), for the person deciding it. */
   argsText?: string;
+  /** The server left something out of `argsText` (event data `argsTruncated`, absent when nothing was cut): the person deciding is told. */
+  argsTruncated?: boolean;
   status: AuthorizationStatus;
   /** Policy reason code (policy_allowed, approval_required, policy_denied, …) or why it ended. */
   reason?: string;

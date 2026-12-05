@@ -15,6 +15,7 @@ import { INTEGRATIONS, SCENARIOS, STATUS_ORDER, liveStatus, matches, shownStatus
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { Page, PageSkeleton } from "@/ui/page";
+import { useCan } from "@/ui/use-can";
 
 const CATEGORIES: IntegrationCategory[] = ["provider", "agent", "framework", "protocol"];
 const BADGE: Record<IntegrationStatus, string> = {
@@ -32,7 +33,7 @@ export default function View() {
   const d = t.integrations;
   const ready = useStore((s) => s.ready);
   const status = useStore((s) => s.status);
-  const canAct = useStore((s) => !!s.viewer?.canAct);
+  const canAct = useCan("manage");
   const agents = useStore((s) => s.agents);
   const taskEvents = useStore((s) => s.taskEvents);
   const skew = useStore((s) => s.skew);

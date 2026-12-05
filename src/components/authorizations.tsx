@@ -18,6 +18,7 @@ import { dateTime, duration, timeAgo } from "@/lib/format";
 import { useStore } from "@/lib/store";
 import type { Agent, Authorization, AuthorizationStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { useCan } from "@/ui/use-can";
 
 const STATUSES: AuthorizationStatus[] = ["pending", "approved", "consumed", "rejected", "denied", "expired", "cancelled"];
 const TONE: Record<AuthorizationStatus, Tone> = { pending: "amber", approved: "sage", consumed: "white", rejected: "muted", denied: "muted", expired: "muted", cancelled: "muted" };
@@ -48,7 +49,7 @@ function Decide({ auth, agent }: { auth: Authorization; agent: Agent }) {
   const t = useT();
   const z = t.authz;
   const decide = useStore((s) => s.decide);
-  const canAct = useStore((s) => !!s.viewer?.canAct);
+  const canAct = useCan("operate");
   const readOnly = useReadOnlyReason();
   const [note, setNote] = useState("");
   const [confirm, setConfirm] = useState(false);

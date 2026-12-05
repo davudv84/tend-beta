@@ -29,6 +29,7 @@ import { TextLink } from "@/ui/primitives";
 import { useUiPrefs } from "@/ui/prefs-context";
 import { useRuns } from "@/ui/use-runs";
 import { useExperimental } from "@/ui/experimental-context";
+import { useCan } from "@/ui/use-can";
 
 export default function View() {
   const t = useT();
@@ -45,7 +46,7 @@ export default function View() {
   const tab = useSearchParams().get("tab");
   const canAct = useStore((s) => !!s.viewer?.canAct);
   // The demo account sees everything an operator sees; its controls are shown off, and the server refuses them anyway.
-  const canChange = useStore((s) => !!s.viewer?.canAct && !s.viewer.readOnly);
+  const canChange = useCan("operate");
   const skew = useStore((s) => s.skew);
   const readOnly = useReadOnlyReason();
   const [prefs] = useUiPrefs();
