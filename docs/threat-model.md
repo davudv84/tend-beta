@@ -15,7 +15,7 @@ TEND **decides**; whether the decision is **enforced** depends on the integratio
 | Mode | Integrations | Who stops the action |
 |---|---|---|
 | Cooperative | The JavaScript SDK (`public/sdk/tend.mjs`, `guardTool`, `gate.run`), the coding-assistant hooks (`tend-hooks.mjs`), the MCP proxy (`examples/mcp-proxy`), the Python gate (`examples/python/tend_gate.py`), the HTTP API | The integration. TEND answers allow, hold or refuse; the integration has to act on the answer. An agent or host that skips the call, removes the hook, or holds the tool's real credentials acts without TEND, and TEND does not see it. |
-| Enforced by TEND | The gateway's 8 built-in tools: `pay_invoice`, `test_ping`, `list_notes`, `read_note`, `write_note`, `read_test_file`, `write_test_file`, `delete_test_file` (`TOOLS` in `src/server/gateway.ts:430`) | TEND itself: it holds the credential and runs the tool only after an authorization is spent (`src/server/gateway.ts`, `docs/gateway.md`). These are demonstration tools; the payments API is fake. |
+| Enforced by TEND | The gateway's 8 built-in tools: `pay_invoice`, `test_ping`, `list_notes`, `read_note`, `write_note`, `read_test_file`, `write_test_file`, `delete_test_file` (`TOOLS` in `src/server/gateway.ts`) | TEND itself: it holds the credential and runs the tool only after an authorization is spent (`src/server/gateway.ts`, `docs/gateway.md`). These are demonstration tools; the payments API is fake. |
 
 There is no universal enforcement. For real protection the tool's credential must live behind TEND or in a service that requires TEND's
 approval (`docs/security-limitations.md`, first item of "What it does not do").

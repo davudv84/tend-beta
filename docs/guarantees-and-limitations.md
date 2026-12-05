@@ -18,7 +18,7 @@ do not depend on the integration. Whether your agent obeys a decision does, and 
 | An agent's own rules can make a centrally governed action stricter, never looser | `src/server/central-policy.test.ts` |
 | An agent key can be revoked on its own; another agent's approvals are invisible to it | `src/server/agent-keys.test.ts`, `src/server/tenancy.test.ts` |
 | TEND's built-in `pay_invoice` can never be set to Allow | `src/server/permissions.test.ts` (`NEVER_AUTOMATIC`, `src/server/policy.ts:39`) |
-| Requests, decisions and policy changes are written to a hash-chained log in the same transaction; an edited, removed or inserted entry breaks the chain when checked. The chain covers the `events` table only (`src/server/audit-chain.ts:41`); `auth_events` is append-only but not chained, and a gateway outcome is written after the run (`docs/audit.md:8-10`) | `src/server/audit-chain.test.ts`, `src/server/audit.test.ts` |
+| Requests, decisions and policy changes are written to a hash-chained log in the same transaction; an edited, removed or inserted entry breaks the chain when checked. The chain covers the `events` table only (`verifyAudit` in `src/server/audit-chain.ts` reads only `events`); `auth_events` is append-only but not chained, and a gateway outcome is written after the run (`docs/audit.md:8-10`) | `src/server/audit-chain.test.ts`, `src/server/audit.test.ts` |
 | Gateway tools (the 8 built-in ones) run only after a spent authorization, with the credential kept out of the agent, the log and the response | `src/server/gateway.test.ts`, `npm run e2e:gateway` |
 | When TEND is down or errors, the gateway runs nothing | `src/server/failure-modes.test.ts`, `src/server/gateway.test.ts` |
 | (hardened build) Roles gate each route; per-user two-step sign-in works when turned on | `src/server/rbac.test.ts`, `src/server/mfa.test.ts`, `redteam/live/rbac-matrix.mjs` |
@@ -38,7 +38,7 @@ True only if the condition holds. Where TEND cannot check the condition, it says
 | Gateway credentials are isolated | They are gone from everywhere the agent can reach, and the target accepts them only from TEND (`docs/gateway.md`). |
 | Retries cannot run an action twice at the target | The upstream tool honours the idempotency key TEND passes. |
 | Approvals mean something | The approver reads the request. TEND shows every argument but cannot judge what a request means. Anyone with the operator role or higher can approve; there is no two-person rule. |
-| Alerts reach you | `TEND_ALERT_WEBHOOK_URL` is set and watched. Alert counters are per server instance (`docs/monitoring.md`). |
+| Alerts reach you | `TEND_ALERT_WEBHOOK_URL` is set and watched. On PostgreSQL alert counters are shared across server instances; on the embedded database, and while the counter store is failing, each process counts alone. Counting uses a fixed window, so a burst across a window edge can go unalerted (`docs/monitoring.md`, Limits). |
 | Availability | One deployment in one region on the provider you choose. No failover, no uptime commitment. A TEND outage stops protected actions (fail closed) rather than letting them through. |
 | Two-step sign-in protects an account | The person turned it on. A workspace cannot require it yet. |
 

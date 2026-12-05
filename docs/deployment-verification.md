@@ -10,13 +10,14 @@ the hardened build, and the build log shows "Deployment check passed" only on a 
 
 ## 1. Which commit is running
 
-**(after T-20 is integrated)** `GET /api/health` has a `commit` field: the deployed git sha, or `null` when it is not set. Compare it with the
-sha you expect (`git log`, or the merged pull request). A `null` or a different sha means: do not trust the deployment, and fall back to the
-provider's page below. On a build without T-20 (including production e8678bb) the field is absent, `/api/health` has no commit field, and no page
-shows one, so use the provider:
+`GET /api/health` has a `commit` field (`buildCommit` in `src/server/build-info.ts`): the git sha the build was made from, taken from
+the `VERCEL_GIT_COMMIT_SHA` build variable when it is 7 to 64 hex characters (lower-cased), and `null` when that is unset or not a hex sha (for
+example a local or non-Vercel build). Compare it with the sha you expect (`git log`, or the merged pull request). A `null` or a different sha
+means: do not trust the deployment, and fall back to the provider's page below. The field exists only in builds that contain it; production
+e8678bb does not, so there `/api/health` has no commit field and you must use the provider:
 
 - Vercel: the deployment's page shows the Git commit it was built from, and the build log starts with the deployment check
-  (`TEND deployment check (VERCEL_ENV=..., branch ...)`, `scripts/deploy-check.mjs`). That is the source of truth. Without T-20, **UNVERIFIED**
+  (`TEND deployment check (VERCEL_ENV=..., branch ...)`, `scripts/deploy-check.mjs`). That is the source of truth. On a build without the `commit` field, **UNVERIFIED**
   from the outside by any TEND endpoint.
 - Compare that commit with the one you expect (`git log`, or the merged pull request).
 
@@ -30,7 +31,7 @@ shows one, so use the provider:
 | `schema` | highest applied migration number (`schema_migrations`) |
 | `storage` | `postgres` or `embedded`. A production deployment should say `postgres`; `embedded` is the single-process local database |
 | `tls` | only with PostgreSQL: how the database certificate is checked (`tlsMode`, `src/server/db.ts`) |
-| `commit` | (after T-20 is integrated) the deployed git sha, or `null` when unset |
+| `commit` | the deployed git sha (hex, from `VERCEL_GIT_COMMIT_SHA`), or `null` when unset or not a hex sha; absent on builds before it was added (e8678bb) |
 
 It does not report the isolation state or the role split. Those come from the start-up self-test (section 4), which refuses
 to start rather than reporting.
@@ -71,7 +72,7 @@ For the CSP in a real browser, run from a checkout: `node --no-warnings redteam/
 
 | Check | How | Expected |
 |---|---|---|
-| Commit is the one you intended | `GET /api/health` `commit` (after T-20 is integrated); otherwise the provider's deployment page | matches the expected sha |
+| Commit is the one you intended | `GET /api/health` `commit`; if it is `null` or absent, the provider's deployment page | matches the expected sha |
 | Health | `GET /api/health` | `ok: true`, `storage: "postgres"`, `schema` equal to the migrations in the build |
 | Outside check | `node scripts/hosted-check.mjs <url>` | `0 failed` |
 | Experimental pages hidden | `GET /sanctuary` | 404 |
