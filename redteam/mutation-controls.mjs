@@ -83,10 +83,21 @@ const ui = [
 const run = (files) => sh(process.execPath, T(...files), { timeout: 300_000 });
 let undetected = 0;
 const results = [];
-// What the real tree holds now, for every file a mutation touches and for the build: checked again at the end.
+// What the real tree holds now, for every file a mutation touches, for the build and for git status as a whole: checked again at the end.
 const watched = [...new Set([...unit, ...routes, ...ui].map((m) => m.file)), ".next/BUILD_ID"];
-const snapshot = () => watched.map((f) => (existsSync(path.join(real, f)) ? readFileSync(path.join(real, f), "utf8") : null));
+const snapshot = () => [...watched.map((f) => (existsSync(path.join(real, f)) ? readFileSync(path.join(real, f), "utf8") : null)), execFileSync("git", ["status", "--porcelain", "-z"], { cwd: real, encoding: "utf8" })];
 const before = snapshot();
+// The tenant matrix's verdict on a mutated route. It prints one summary line, TM-1, with the number of requests it made (9752 at 8207c33).
+// A matrix that was killed (status null: the timeout, out of memory), crashed or stopped early gave no verdict: INVALID, never a pass.
+// The floor, 9000, leaves room for a route list that shrinks a little, not for a run cut short.
+const matrixVerdict = ({ status, stdout = "" }, rls, floor = 9000) => {
+  const broken = /^\[BROKEN\]/m.test(stdout), requests = Number(/^\[HELD\s*\] TM-1 .*?\((\d+) requests\)/m.exec(stdout)?.[1] ?? 0);
+  if (!broken && !(status === 0 && requests >= floor)) return `INVALID: the tenant matrix gave no verdict (exit ${status}, ${requests} requests checked)`;
+  // With row-level security (TEND_E2E_DATABASE_URL) the database must hold even without the route's check (defence in depth), so the matrix
+  // must still PASS. On the embedded database (no RLS) it must FAIL.
+  if (rls) return broken ? "BREACH: with the route check removed, RLS did not hold" : "DETECTED-AND-HELD (route check removed; row-level security still kept tenants apart)";
+  return broken ? "DETECTED (tenant matrix fails)" : "UNDETECTED: the tenant matrix still passes";
+};
 async function mutate(m, check) {
   const file = path.join(root, m.file);
   const original = readFileSync(file, "utf8");
@@ -104,12 +115,7 @@ if (process.argv.includes("--routes")) {
   for (const m of routes) await mutate(m, async () => {
     const b = await sh("npm", ["run", "build"], { timeout: 400_000 });
     if (b.status !== 0) return "INVALID: the mutated tree did not build (tested nothing)";
-    const r = await sh(process.execPath, ["--no-warnings", "redteam/live/tenant-matrix.mjs"], { timeout: 400_000 });
-    const failed = /\[BROKEN\]/.test(r.stdout) || r.status;
-    // With TEND_E2E_DATABASE_URL the servers run on PostgreSQL with row-level security: then the database must hold even without the route's
-    // check (defence in depth), so the matrix must still PASS. On the embedded database (no RLS) it must FAIL.
-    if (process.env.TEND_E2E_DATABASE_URL) return failed ? "BREACH: with the route check removed, RLS did not hold" : "DETECTED-AND-HELD (route check removed; row-level security still kept tenants apart)";
-    return failed ? "DETECTED (tenant matrix fails)" : "UNDETECTED: the tenant matrix still passes";
+    return matrixVerdict(await sh(process.execPath, ["--no-warnings", "redteam/live/tenant-matrix.mjs"], { timeout: 400_000 }), !!process.env.TEND_E2E_DATABASE_URL);
   });
 } else if (process.argv.includes("--ui")) {
   for (const m of ui) await mutate(m, async () => {
@@ -134,7 +140,7 @@ if (process.argv.includes("--routes")) {
   });
 }
 // The real tree must be exactly as it was (it is never written to; this proves it): otherwise the run fails, whatever was detected.
-const changed = watched.filter((f, i) => snapshot()[i] !== before[i]);
+const after = snapshot(), changed = [...watched, "git status"].filter((f, i) => after[i] !== before[i]);
 if (changed.length) { console.log(`\nThe real tree changed during the run: ${changed.join(", ")}. Check it with git diff before committing anything.`); undetected++; }
 console.log("\n" + results.map(([id, v, why]) => `${id.padEnd(6)} ${v.padEnd(44)} ${why}`).join("\n"));
 console.log(`\n${results.length - undetected}/${results.length} mutations detected`);
