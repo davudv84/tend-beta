@@ -23,7 +23,7 @@ Nothing else: TEND's start-up (as the owner) migrates, grants `tend_app` exactly
 | `DATABASE_MIGRATE_URL` | the **direct** (unpooled) endpoint's URL, user `neondb_owner`, `?sslmode=require` |
 | `TEND_CONTEXT_KEY` | `openssl rand -base64 48` |
 | `TEND_MFA_KEY` | `openssl rand -base64 48` (a different value) |
-| `TEND_ADMIN_TOKEN` | `openssl rand -hex 32` (or `TEND_ADMIN=0`) |
+| `TEND_ADMIN_TOKEN` | `openssl rand -hex 32` (or `TEND_ADMIN=0`). At least 32 characters, at least 14 distinct, no repeated pattern: the preflight and the server use the same rule (`src/server/admin-token-rule.mjs`) |
 | `TEND_APP_URL` | `https://<preview host>` |
 | `TEND_ALERT_WEBHOOK_URL` | an HTTPS receiver you control (optional but recommended) |
 
@@ -67,7 +67,7 @@ Also in the Preview scope: `TEND_DEMO=0`. The demo (on by default) seeds synthet
 restricted login deliberately lacks.
 
 `TEND_EXPERIMENTAL` (default off) shows the demo-only pages (Sanctuary, reflections, research, check-ins, Labs, prototype). Never set it in a customer
-or beta deployment; unset, or anything but `1`, answers 404 for them.
+or beta deployment; unset, or anything but `1`, answers 404 for them. The preflight and the deployment check block a build that sets `TEND_EXPERIMENTAL=1` or `TEND_CSP=report|off`, and (production) one whose `TEND_DEMO` is not `0`.
 
 ## 4. Deploy the preview and check
 

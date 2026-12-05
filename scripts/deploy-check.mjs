@@ -80,7 +80,7 @@ export async function runDeployCheck(env = process.env, log = console.log, { che
     // The secrets and security settings the server needs (the same rules as the local preflight), on the real values: lengths, formats and
     // distinctness only, never a value.
     // The targets (database, logins, endpoint) are checkTargets' job above; passing them again would only repeat its findings in other words.
-    const pre = checkProductionConfig(env);
+    const pre = checkProductionConfig(env, { preview: t.vercelEnv !== "production" });
     for (const p of pre.problems) if (!problems.includes(p)) problems.push(p);
     // What is wrong with TEND_APP_URL, from its shape only (it is not secret, but the rule is the same: the value is never printed).
     const app = env.TEND_APP_URL ?? "";
@@ -98,7 +98,7 @@ export async function runDeployCheck(env = process.env, log = console.log, { che
     warnings.push(...pre.warnings);
     if (env.TEND_ACCOUNTS !== "0" && !(env.RESEND_API_KEY && env.TEND_EMAIL_FROM))
       warnings.push("RESEND_API_KEY and TEND_EMAIL_FROM are not both set: e-mail accounts (sign-up, sign-in) stay off; only the admin token can sign in");
-    if (env.TEND_DEMO !== "0") warnings.push("TEND_DEMO is not 0: the demo seeds synthetic data and needs rights the restricted login lacks (set TEND_DEMO=0)");
+    if (env.TEND_DEMO !== "0" && t.vercelEnv !== "production") warnings.push("TEND_DEMO is not 0: the demo seeds synthetic data and needs rights the restricted login lacks (set TEND_DEMO=0)");
     facts.push(`TEND_ALLOW_MIGRATIONS ${env.TEND_ALLOW_MIGRATIONS === undefined ? "is unset" : env.TEND_ALLOW_MIGRATIONS === "1" ? "is 1 (migrations approved)" : "is set but not 1 (no approval)"}`);
     const present = ["TEND_CONTEXT_KEY", "TEND_MFA_KEY", "TEND_ADMIN_TOKEN", "TEND_APP_URL", "RESEND_API_KEY", "TEND_EMAIL_FROM", "TEND_DEMO", "TEND_ADMIN"].map((k) => `${k} ${env[k] ? "set" : "unset"}`);
     facts.push(`settings present: ${present.join(", ")}`);

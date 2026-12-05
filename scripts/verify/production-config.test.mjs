@@ -1,10 +1,12 @@
 // The production preflight (scripts/check-production-config.mjs): a correct setup passes, each missing requirement blocks, no value is printed.
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { adminTokenProblem } from "../../src/server/admin-token-rule.mjs";
 import { checkProductionConfig, explainShape, parseEnvFile } from "../check-production-config.mjs";
 
 // Built at run time with a dummy password: a real deployment's URLs carry one, and no credential-shaped URL sits in a published file.
@@ -12,7 +14,7 @@ const pgUrl = (user, host = "db.example.net", db = "tend") => { const u = new UR
 const good = {
   DATABASE_URL: pgUrl("tend_app"), DATABASE_MIGRATE_URL: pgUrl("owner"),
   TEND_CONTEXT_KEY: "c".repeat(10) + "0123456789abcdefghijklmnopqrstuv", TEND_MFA_KEY: "m".repeat(10) + "0123456789abcdefghijklmnopqrstuv",
-  TEND_ADMIN_TOKEN: "a".repeat(4) + "0123456789abcdefghijklmnopqrstuvwxyz", TEND_APP_URL: "https://tend.example.net", TEND_ALERT_WEBHOOK_URL: "https://hooks.example.net/x",
+  TEND_ADMIN_TOKEN: "a".repeat(4) + "0123456789abcdefghijklmnopqrstuvwxyz", TEND_APP_URL: "https://tend.example.net", TEND_ALERT_WEBHOOK_URL: "https://hooks.example.net/x", TEND_DEMO: "0",
 };
 
 test("PROD-1 the production default passes; each missing requirement blocks", () => {
@@ -52,7 +54,7 @@ const asFile = (env) => Object.entries(env).map(([k, v]) => `${k}="${v}"`).join(
 
 test("PROD-3 five settings that all hold one identical short value (a placeholder, or values that were not exported) give the seven blocking errors, and the output says so without printing the value", () => {
   const placeholder = "plc0holder1"; // 11 characters, the shape seen on a Vercel Preview pull
-  const env = { DATABASE_URL: placeholder, DATABASE_MIGRATE_URL: placeholder, TEND_CONTEXT_KEY: placeholder, TEND_MFA_KEY: placeholder, TEND_ADMIN_TOKEN: placeholder, TEND_APP_URL: good.TEND_APP_URL };
+  const env = { DATABASE_URL: placeholder, DATABASE_MIGRATE_URL: placeholder, TEND_CONTEXT_KEY: placeholder, TEND_MFA_KEY: placeholder, TEND_ADMIN_TOKEN: placeholder, TEND_APP_URL: good.TEND_APP_URL, TEND_DEMO: "0" };
   assert.equal(checkProductionConfig(env).problems.length, 7);
   const { out, code } = cli(asFile(env));
   assert.equal(code, 1);
@@ -112,4 +114,29 @@ test("PROD-7 --expect-endpoint pins both URLs to one Neon branch (its compute en
   assert.match(other[0], /DATABASE_URL is not on the Neon endpoint "ep-quiet-sky-a1b2c3"/);
   assert.ok(!other[0].includes("ep-other-main"), "the actual host is not printed");
   assert.equal(checkProductionConfig({ ...env, DATABASE_MIGRATE_URL: neon("owner", "ep-other-main-z9y8x7.eu-central-1.aws.neon.tech") }, { endpoint: "ep-quiet-sky-a1b2c3" }).problems.length, 1);
+});
+
+test("the preflight and the server agree on the admin token: nothing the server would refuse in production passes the preflight", () => {
+  const low = "aabbccddeeffgghhiijjkkllaabbccdd"; // 32 characters, 12 distinct: the old preflight (>= 10 distinct) accepted it, the server (>= 14) disables sign-in
+  assert.equal(low.length, 32); assert.equal(new Set(low).size, 12);
+  const strong = "Zk3qP9vLx2mW8tYh5NcRb7JdFg4sAe1UoQ6iXy0TpVn";
+  for (const t of [low, "a".repeat(40), "password1234password1234password", "x".repeat(31), "0123456789abcdef".repeat(2), strong, randomBytes(32).toString("hex")]) {
+    const server = adminTokenProblem(t, true), pre = checkProductionConfig({ ...good, TEND_ADMIN_TOKEN: t }).problems.some((p) => /TEND_ADMIN_TOKEN/.test(p));
+    assert.equal(pre, !!server, `${t.length} characters, ${new Set(t).size} distinct: server says ${server ?? "ok"}`);
+  }
+  assert.ok(checkProductionConfig({ ...good, TEND_ADMIN_TOKEN: low }).problems.some((p) => /TEND_ADMIN_TOKEN.*variety/.test(p)));
+  assert.equal(checkProductionConfig({ ...good, TEND_ADMIN_TOKEN: strong }).problems.length, 0);
+  assert.equal(checkProductionConfig({ ...good, TEND_ADMIN_TOKEN: low, TEND_ADMIN: "0" }).problems.some((p) => /TEND_ADMIN_TOKEN/.test(p)), false);
+});
+
+test("settings that must never reach a customer deployment are blocking: TEND_EXPERIMENTAL=1, TEND_CSP report/off, TEND_DEMO not 0", () => {
+  const problems = (change, expect) => checkProductionConfig({ ...good, ...change }, expect).problems;
+  assert.deepEqual(problems({}), []);
+  assert.ok(problems({ TEND_EXPERIMENTAL: "1" }).some((p) => /TEND_EXPERIMENTAL/.test(p)));
+  assert.deepEqual(problems({ TEND_EXPERIMENTAL: "0" }), [], "only 1 turns the pages on");
+  for (const v of ["report", "off"]) assert.ok(problems({ TEND_CSP: v }).some((p) => /TEND_CSP/.test(p)), v);
+  assert.deepEqual(problems({ TEND_CSP: "enforce" }), []);
+  for (const v of [undefined, "1", ""]) assert.ok(problems({ TEND_DEMO: v }).some((p) => /TEND_DEMO/.test(p)), String(v));
+  assert.deepEqual(problems({ TEND_DEMO: undefined }, { preview: true }), [], "a preview keeps it a warning (deploy-check.mjs)");
+  assert.ok(problems({ TEND_EXPERIMENTAL: "1", TEND_CSP: "off" }, { preview: true }).length === 2, "the other two also block in a preview");
 });

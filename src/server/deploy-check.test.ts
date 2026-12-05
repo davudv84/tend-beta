@@ -278,6 +278,17 @@ test("DEPLOY-9 a check-only build never deploys: it stops after the checks even 
   assert.equal(await runDeployCheck({}, (l: string) => out.push(l), { checkOnly: true }), 0);
 });
 
+test("DEPLOY-8b TEND_EXPERIMENTAL=1, TEND_CSP report/off and (in production) a TEND_DEMO other than 0 block the build; a preview only warns about the demo", async () => {
+  const secrets = { TEND_CONTEXT_KEY: randomBytes(36).toString("base64url"), TEND_MFA_KEY: randomBytes(36).toString("base64url"), TEND_ADMIN_TOKEN: randomBytes(32).toString("hex"), TEND_APP_URL: "https://tend-preview.example.app" };
+  const run = async (extra: Record<string, string>) => { const out: string[] = []; await runDeployCheck({ ...good, ...secrets, ...extra }, (l: string) => out.push(l)); return out.join("\n"); };
+  const bad = await run({ TEND_DEMO: "0", TEND_EXPERIMENTAL: "1", TEND_CSP: "off" });
+  assert.match(bad, /BLOCKING TEND_EXPERIMENTAL=1 must not be set/); assert.match(bad, /BLOCKING TEND_CSP must be unset/);
+  assert.doesNotMatch(await run({ TEND_DEMO: "0" }), /BLOCKING TEND_(EXPERIMENTAL|CSP)/);
+  assert.match(await run({ VERCEL_ENV: "production" }), /BLOCKING TEND_DEMO must be 0 in production/);
+  const preview = await run({ VERCEL_ENV: "preview" });
+  assert.doesNotMatch(preview, /BLOCKING TEND_DEMO/); assert.match(preview, /TEND_DEMO is not 0/);
+});
+
 test("DEPLOY-10 when every check passes: a normal build continues (exit 0); a check-only build stops (exit 1) and says nothing was deployed", async () => {
   const secrets = { TEND_CONTEXT_KEY: randomBytes(36).toString("base64url"), TEND_MFA_KEY: randomBytes(36).toString("base64url"), TEND_ADMIN_TOKEN: randomBytes(32).toString("hex"),
     TEND_APP_URL: "https://tend-preview.example.app", TEND_DEMO: "0" };
