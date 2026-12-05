@@ -56,7 +56,9 @@ async function deliverQueued() {
 
 /**
  * The audit checkpoint (audit-chain.ts logCheckpoint) goes to the log stream after the response, for at most 5 s, only on an already-open database.
- * Registered last, after the route's own after-response work (mail, push, webhooks), so it can never be ahead of it in the queue.
+ * Registered last, after the route's own after-response work (mail, push, webhooks). Next runs after() callbacks concurrently (an unlimited p-queue), so
+ * registration order decides nothing there; it only holds in the fallback outside Next. What matters is that the checkpoint is a separate, bounded
+ * callback that shares no step with the route's own work.
  */
 async function checkpointSoon() {
   const opened = (globalThis as { __tendDb?: Promise<Q> }).__tendDb;
