@@ -13,6 +13,7 @@
 import { createHash } from "node:crypto";
 import { config } from "./config.ts";
 import type { Q } from "./db.ts";
+import { withFreshLockBudget } from "./db-context.ts";
 import { spend } from "./limits.ts";
 
 export type Severity = "info" | "low" | "medium" | "high" | "critical";
@@ -121,7 +122,8 @@ function enqueue(r: Rule, id: string, now: number) {
   if (e) { e.n++; e.now = now; } else state.queue.set(id, { r, n: 1, now });
   if (state.flying) return;
   state.flying = true;
-  const p: Promise<unknown> = flush().finally(() => state.pending.delete(p));
+  // Its own lock budget: it only writes rate_limits rows (never the event lock), and must not inherit what the request that started it already waited.
+  const p: Promise<unknown> = withFreshLockBudget(flush).finally(() => state.pending.delete(p));
   state.pending.add(p);
 }
 async function flush() {
