@@ -9,10 +9,10 @@ Dates are commit dates. Entries come from `git log`, pull request #3 ("Security 
 
 PR #3's description lists as remaining work: complete credential isolation, verify outstanding end-to-end tests, review remaining CodeQL
 alerts, independently review the final timing-test change, verify production deployment configuration. Its validation figures (candidate
-`0cf5e3d`: 9 required checks passed, 731 tests passed with 53 permitted skips, PostgreSQL 70/70, guard tests 88/88) are the author's
-statement; this file does not re-run them.
+`0cf5e3d`: 9 required checks passed, 731 tests passed with 53 permitted skips, PostgreSQL 65/65, guard tests 88/88) are the author's
+statement; this file does not re-run them. On release candidate `rc/pilot-1` at `8b60bf9`, the CI PostgreSQL job has 70 tests (70/70, run locally by QA); not deployed.
 
-## Unreleased (this sprint, branch `agent/frontend/trust-claims`, not merged)
+## Unreleased (release candidate `rc/pilot-1`: trust-claims, qa/coverage, backend/tenant-audit and backend/alert-counters; not merged to `main`)
 
 - Unsupported claims corrected on the site and in the compare table: at most once (not exactly once), the payment lock only for the built-in
   `pay_invoice`, integrations labelled verified, tested or unverified, roles and two-step sign-in described consistently, cooperative paths
@@ -27,7 +27,7 @@ statement; this file does not re-run them.
   security, the pre-v2 hash formula and the unsafe-number and `argsTruncated` paths.
 - Operator mutations and exports are rate limited per user account, not per session (`dceb5c8`, SF-16, SF-17).
 - `GET /api/v1/audit`: a workspace exports its own events with their hashes. It does not prove continuity; a rewrite that recomputes a row's
-  hash passes (`docs/audit.md`, "Customer export"; SF-03, SF-11).
+  hash passes (`docs/audit.md`, "Customer export").
 - `GET /api/health` reports `commit`, the build's git sha or `null` (`src/server/build-info.ts`, T-20; `docs/deployment-verification.md`).
 - Non-finite numbers and integers beyond 2^53-1 in authorization arguments are refused with 400 `unsafe_number` (SF-14).
 - An approval text cut for the event is flagged `argsTruncated` (SF-15).
