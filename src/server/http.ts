@@ -1,6 +1,6 @@
 import { isIP } from "node:net";
 import { currentSession, type Session } from "./session.ts";
-import { bindSystem, bindWorkspace, dbContext, setActor, withRequestContext } from "./db-context.ts";
+import { asSystem, bindSystem, bindWorkspace, dbContext, setActor, withRequestContext } from "./db-context.ts";
 import { securityEvent, settleWithin } from "./security-events.ts";
 import { config } from "./config.ts";
 import type { Q } from "./db.ts";
@@ -54,6 +54,21 @@ async function deliverQueued() {
   if (takePushDue() && config.vapid) await afterResponse(async () => (await import("./push.ts")).flushPush(await (await import("./db.ts")).getDb()));
 }
 
+/**
+ * The audit checkpoint (audit-chain.ts logCheckpoint) goes to the log stream after the response, for at most 5 s, only on an already-open database.
+ * Registered last, after the route's own after-response work (mail, push, webhooks). Next runs after() callbacks concurrently (an unlimited p-queue), so
+ * registration order decides nothing there; it only holds in the fallback outside Next. What matters is that the checkpoint is a separate, bounded
+ * callback that shares no step with the route's own work.
+ */
+async function checkpointSoon() {
+  const opened = (globalThis as { __tendDb?: Promise<Q> }).__tendDb;
+  const st = ((globalThis as { __tendCp?: { due: number; seq: number; tried: number } }).__tendCp ??= { due: 0, seq: 0, tried: 0 });
+  const now = Date.now();
+  if (!opened || now < st.due || now < st.tried) return;
+  st.tried = now + 60_000; // also while the database is still opening or failing to: one queued check a minute, not one per request
+  await afterResponse(() => Promise.race([opened.then(async (d) => asSystem(async () => (await import("./audit-chain.ts")).logCheckpoint(d))), new Promise((r) => setTimeout(r, 5_000).unref())]));
+}
+
 /** Wraps a route handler: known errors become JSON, unknown ones are logged and hidden. */
 export function route<C>(fn: (req: Request, ctx: C) => Promise<Response> | Response) {
   // Every request starts with an empty database context (nothing tenant-scoped visible) until authentication binds one.
@@ -80,6 +95,8 @@ export function route<C>(fn: (req: Request, ctx: C) => Promise<Response> | Respo
       if (/^\/api\/v1\/(authoriz|gateway|agent\/)/.test(path)) securityEvent("enforcement.error", { route: path.replace(/\/[a-z]+_[A-Za-z0-9]+/g, "/:id") });
       console.error("[tend] unhandled error", describeError(e));
       return json({ error: "internal_error", message: "Something went wrong on the server." }, 500);
+    } finally {
+      await checkpointSoon();
     }
   });
 }
