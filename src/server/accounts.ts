@@ -231,8 +231,8 @@ export async function passwordSignIn(db: DB, req: Request, input: unknown, now =
   }
   // Two-step sign-in, when the account has it: checked BEFORE the failures are given back, so guessing codes spends the same budget as
   // guessing passwords. Only someone who knew the password learns that a code is needed.
-  // After MFA_LOCK_AFTER wrong codes in a day, the second factor is locked until the owner resets the password by e-mail: someone who knows
-  // the password gets a bounded number of guesses, not 20 an hour forever (about 3 codes in a million are valid at a time).
+  // After MFA_LOCK_AFTER wrong codes in a UTC day, the second factor is locked until the next 00:00 UTC or a password reset by e-mail (which clears the counter): someone who knows
+  // the password gets at most 10 guesses a day (20 in a row across midnight), not 20 an hour (about 3 codes in a million are valid at a time).
   const lockKey = `mfa:lock:${u.id}`;
   if (!(await spend(db, lockKey, MFA_LOCK_AFTER - 1, { windowMs: DAY, now, cost: 0 })).ok && (await mfaStatus(db, u.id)).enabled)
     throw new HttpError(429, "mfa_locked", "Too many wrong codes. Reset your password by e-mail to sign in again.", { retryAfter: 86_400 });

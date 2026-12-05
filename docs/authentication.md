@@ -45,8 +45,10 @@ TOTP (RFC 6238) through **otplib 13.6.0** (`src/server/mfa.ts`); TEND implements
 
 - Setup and enable need the password again (a stolen session alone cannot put an attacker's authenticator on the account), then a first code →
   10 one-time recovery codes (stored as SHA-256 hashes). Off: password + code or recovery code. The account is mailed about every change.
-- After 10 wrong codes in a day (a fixed daily window: at worst about 18 guesses across midnight) the second factor is locked until the owner
-  resets the password by e-mail. The platform admin can remove a lost second factor (`/api/admin/users/<id>` `reset_mfa`), on record, and
+- After 10 wrong codes in a UTC day the second factor is locked until the next 00:00 UTC or until the owner resets the password by e-mail,
+  whichever comes first. The window is fixed, not sliding: someone who knows the password gets at most 10 guesses per UTC day, and up to 20
+  in a row across midnight (about a 1-in-100 chance per targeted account per year of sustained guessing). Every wrong code counts towards the
+  `mfa_failures` alert (`docs/monitoring.md`). The platform admin can remove a lost second factor (`/api/admin/users/<id>` `reset_mfa`), on record, and
   the account is mailed.
 - The secret is sealed with AES-256-GCM under `TEND_MFA_KEY` (32+ characters); production refuses setup without it. A tampered row never signs
   anyone in.
