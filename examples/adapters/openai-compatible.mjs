@@ -29,6 +29,7 @@ export async function runChatAgent({ provider, baseURL = PROVIDERS[provider]?.ba
         headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
         body: JSON.stringify({ model, max_tokens: maxTokens, messages, tools: tools.map(fnSpec) }),
         signal: AbortSignal.timeout(timeoutMs),
+        redirect: "error", // a 307/308 would re-send the key and the whole conversation to wherever it points
       });
       data = await res.json();
     } catch (e) {

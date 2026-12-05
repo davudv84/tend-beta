@@ -30,6 +30,7 @@ then start your agent with:  node --env-file=.env.agent your-agent.mjs`);
         headers: { authorization: `Bearer ${key}`, ...(body && { "content-type": "application/json" }), ...headers },
         body: body && JSON.stringify(body),
         signal: AbortSignal.timeout(10_000),
+        redirect: "error", // the key goes only to TEND_URL: a redirect (even to https) is refused and fails closed, on every Node version
       });
     } catch {
       throw Object.assign(new Error(`TEND is not reachable at ${url}`), { code: "unreachable", hint: `TEND is not reachable at ${url}. Start it ("npm run dev", or "npm run demo" for a throwaway one) or set TEND_URL to the right address.` });
