@@ -732,6 +732,7 @@ test("LT-5 (SF-09) work after the gated step (the gateway's outcome record, afte
     const agent = await agentWithPolicy(t.db);
     const tools = () => count(t.db, "SELECT COUNT(*)::int AS n FROM events WHERE agent_id = ? AND type = 'tool.called'", agent.id);
     await withRequestContext(async () => {
+      const lt = () => t.db.tx(async (q) => (await q.get<{ v: string }>("SELECT current_setting('lock_timeout') AS v"))!.v);
       lockWaited(3_000); // this request has spent its whole budget (consume waited, say) and the tool has run
       assert.equal(await sqlState(() => t.db.tx((q) => q.lockEvents())), "ok", "(uncontended: the 50 ms floor is enough)");
       await hold(1_500);
@@ -739,9 +740,11 @@ test("LT-5 (SF-09) work after the gated step (the gateway's outcome record, afte
       await record(t.db, agent.id, { outcome: "success" });
       assert.equal(await tools(), 1, `the outcome was recorded although the request had spent its budget (took ${Date.now() - s} ms)`);
       assert.ok(Date.now() - s >= 1_000, "it really waited for the lock");
+      assert.equal(await lt(), "50ms", "the request itself did not escape its spent budget (the fresh budget is a copy, not a reset in place)");
       await hold(1_500);
       const done = new Promise<string>((resolve) => void afterResponse(async () => { try { await t.db.tx((q) => q.lockEvents()); resolve("ok"); } catch (e) { resolve((e as { code?: string }).code ?? "error"); } }));
       assert.equal(await done, "ok", "after-response work waited for the lock with a fresh budget");
+      assert.equal(await lt(), "50ms", "and the request still has its spent budget after the after-response task");
     });
   } finally {
     await holder.query("ROLLBACK").catch(() => {});
