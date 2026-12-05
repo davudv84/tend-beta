@@ -465,7 +465,7 @@ test("R3-3: a Glob pattern that leaves the searched folder is refused, since TEN
 });
 test("round 5: on POSIX a backslash in a Glob pattern is refused (an escape there: .\\./x can read as ../x); on Windows it stays a separator", () => {
   for (const pattern of [".\\./x/*", "src\\*.ts", "*.\\{a,b}", "a\\b"]) assert.equal(toRequest("Glob", { path: "/home/user/project", pattern }, "", "linux").outside, true, pattern);
-  assert.equal(toRequest("Glob", { path: "/Users/me/p", pattern: ".\\./x/*" }, "", "darwin").outside, true, "macOS too");
+  assert.equal(toRequest("Glob", { path: "/repo/p", pattern: ".\\./x/*" }, "", "darwin").outside, true, "macOS too");
   // Windows, as before: backslash separators pass, a ..\ step, a drive or a leading \ is refused.
   for (const pattern of ["src\\**\\*.ts", "src\\*.ts", "src/**/*.ts", ".\\./x/*"]) assert.equal(toRequest("Glob", { path: "C:\\proj", pattern }, "", "win32").outside, undefined, pattern);
   for (const pattern of ["..\\x\\*", "src\\..\\..\\x", "C:\\Users\\x\\*", "\\x"]) assert.equal(toRequest("Glob", { path: "C:\\proj", pattern }, "", "win32").outside, true, pattern);
