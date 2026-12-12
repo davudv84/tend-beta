@@ -1,0 +1,134 @@
+[
+ {
+  "n": 0,
+  "text": "You ask in intentions.",
+  "heard": "you ask in intentions.",
+  "src_start": 0,
+  "src_end": 4.492,
+  "speech_start_in_clip": 0.0,
+  "speech_end_in_clip": 1.92,
+  "dur": 4.492,
+  "min_word_prob": 0.09
+ },
+ {
+  "n": 1,
+  "text": "Agents act in exact words.",
+  "heard": "Agents act in exact words.",
+  "src_start": 4.492,
+  "src_end": 8.358,
+  "speech_start_in_clip": 0.508,
+  "speech_end_in_clip": 2.848,
+  "dur": 3.866,
+  "min_word_prob": 0.79
+ },
+ {
+  "n": 2,
+  "text": "Tend holds it here, before anything runs.",
+  "heard": "Tend holds it here before anything runs.",
+  "src_start": 8.358,
+  "src_end": 11.988,
+  "speech_start_in_clip": 0.262,
+  "speech_end_in_clip": 2.742,
+  "dur": 3.63,
+  "min_word_prob": 0.65
+ },
+ {
+  "n": 3,
+  "text": "Some words never become actions.",
+  "heard": "Some words never become actions.",
+  "src_start": 11.988,
+  "src_end": 14.988,
+  "speech_start_in_clip": 0.152,
+  "speech_end_in_clip": 2.252,
+  "dur": 3.0,
+  "min_word_prob": 1.0
+ },
+ {
+  "n": 4,
+  "text": "Some wait for you.",
+  "heard": "Some wait for you,",
+  "src_start": 14.988,
+  "src_end": 16.628,
+  "speech_start_in_clip": 0.072,
+  "speech_end_in_clip": 1.552,
+  "dur": 1.64,
+  "min_word_prob": 1.0
+ },
+ {
+  "n": 5,
+  "text": "Exactly as written.",
+  "heard": "exactly as written.",
+  "src_start": 16.628,
+  "src_end": 19.256,
+  "speech_start_in_clip": 0.052,
+  "speech_end_in_clip": 1.612,
+  "dur": 2.628,
+  "min_word_prob": 1.0
+ },
+ {
+  "n": 6,
+  "text": "Allow it once,",
+  "heard": "Allow it once.",
+  "src_start": 19.256,
+  "src_end": 21.028,
+  "speech_start_in_clip": 0.024,
+  "speech_end_in_clip": 0.944,
+  "dur": 1.772,
+  "min_word_prob": 0.99
+ },
+ {
+  "n": 7,
+  "text": "it runs once.",
+  "heard": "It runs once.",
+  "src_start": 21.018,
+  "src_end": 22.788,
+  "speech_start_in_clip": 0.022,
+  "speech_end_in_clip": 0.982,
+  "dur": 1.77,
+  "min_word_prob": 0.99
+ },
+ {
+  "n": 8,
+  "text": "Everything you've allowed goes straight through.",
+  "heard": "Everything you've allowed goes straight through",
+  "src_start": 22.31,
+  "src_end": 25.158,
+  "speech_start_in_clip": 0.49,
+  "speech_end_in_clip": 2.85,
+  "dur": 2.848,
+  "min_word_prob": 0.99
+ },
+ {
+  "n": 9,
+  "text": "And every word is kept.",
+  "heard": "and every word is kept.",
+  "src_start": 25.166,
+  "src_end": 28.588,
+  "speech_start_in_clip": -0.006,
+  "speech_end_in_clip": 2.754,
+  "dur": 3.422,
+  "min_word_prob": 0.45
+ },
+ {
+  "n": 10,
+  "text": "Your agents ask.",
+  "heard": "Your agents ask.",
+  "src_start": 28.588,
+  "src_end": 31.108,
+  "speech_start_in_clip": 0.752,
+  "speech_end_in_clip": 1.952,
+  "dur": 2.52,
+  "min_word_prob": 0.97
+ },
+ {
+  "n": 11,
+  "text": "You decide.",
+  "heard": "You decide.",
+  "src_start": 31.108,
+  "src_end": 33.04,
+  "speech_start_in_clip": 0.692,
+  "speech_end_in_clip": 1.632,
+  "dur": 1.932,
+  "min_word_prob": 0.97
+ }
+]

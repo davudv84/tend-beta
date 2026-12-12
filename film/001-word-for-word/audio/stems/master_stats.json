@@ -1,0 +1,16 @@
+{
+ "integrated_lufs": -14.05,
+ "true_peak_dbtp": -1.2,
+ "limiter_max_gain_reduction_db": -0.23,
+ "vo_bus_limiter_max_gr_db": -5.61,
+ "stem_true_peaks_dbtp": {
+  "vo": -1.5,
+  "sfx": -9.03,
+  "ambience": -29.33
+ },
+ "mono_fold_lufs": -17.04,
+ "mono_loss_beyond_channel_sum_lu": 0.02,
+ "phone_band_300_3400_lufs": -18.87,
+ "vo_stem_lufs": -14.29,
+ "lr_correlation": 1.0
+}

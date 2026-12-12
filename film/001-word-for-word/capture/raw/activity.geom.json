@@ -1,0 +1,23 @@
+{
+ "rows": {
+  "Drop table orders_staging": {
+   "x": 487.59375,
+   "y": 651.546875,
+   "width": 270.375,
+   "height": 86.5
+  },
+  "git push origin feature/discount-codes": {
+   "x": 487.59375,
+   "y": 474.546875,
+   "width": 270.375,
+   "height": 106
+  },
+  "Look up order #48213": {
+   "x": 487.59375,
+   "y": 388.546875,
+   "width": 270.375,
+   "height": 86
+  }
+ },
+ "dpr": 3
+}

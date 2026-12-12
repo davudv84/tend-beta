@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>TEND · Word for Word</title>
+<style>
+@font-face{font-family:Geist;src:url(fonts/Geist-Variable.woff2) format("woff2");font-weight:100 900}
+@font-face{font-family:GeistMono;src:url(fonts/GeistMono-Variable.woff2) format("woff2");font-weight:100 900}
+html,body{margin:0;background:#11100e;overflow:hidden}
+canvas{display:block}
+#hud{position:fixed;right:8px;top:8px;font:12px GeistMono,monospace;color:#7a7363;background:#0e0d0bcc;padding:4px 8px;border-radius:4px}
+</style></head>
+<body><canvas id="c"></canvas><div id="hud"></div>
+<script>
+// TEND Film 001 "Word for Word". Pure seek(t): every pixel is a function of t. No timers, no CSS animation.
+// ?f=916 renders the 9:16 recomposition. Preview: Space play/pause, arrows step a frame (Shift = 1 s), R restart.
+const Q = new URLSearchParams(location.search);
+const V = Q.get('f') === '916';
+const W = V ? 1080 : 1920, H = V ? 1920 : 1080, DUR = 42, FPS = 60;
+// Brand tokens, copied from src/app/globals.css (not sampled from screenshots).
+const C = { bg:'#11100e', fg:'#ece5d6', faint:'#7a7363', sage:'#a9c2a0', muted:'#a8a090', border:'#2b2823', sunken:'#0e0d0b' };
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const DPR = window.devicePixelRatio || 1;
+cv.width = W * DPR; cv.height = H * DPR; cv.style.width = W + 'px'; cv.style.height = H + 'px';
+
+// ---------- math ----------
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, e) => a + (b - a) * e;
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+const io = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+const o3 = x => 1 - Math.pow(1 - x, 3);
+const o5 = x => 1 - Math.pow(1 - x, 5);
+const in2 = x => x * x;
+function spring(x, f = 2, z = .78) { // closed-form step response, 0 -> 1
+  if (x <= 0) return 0;
+  const w = 2 * Math.PI * f, wd = w * Math.sqrt(1 - z * z);
+  return 1 - Math.exp(-z * w * x) * (Math.cos(wd * x) + z * w / wd * Math.sin(wd * x));
+}
+const lerpRect = (A, B, e) => ({ x: lerp(A.x, B.x, e), y: lerp(A.y, B.y, e), w: lerp(A.w, B.w, e), h: lerp(A.h, B.h, e) });
+const R = (x0, y0, x1, y1) => ({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+const ctr = r => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
+
+// ---------- timeline (seconds) ----------
+const T = {
+  dot: .5, enter: 1.0, m1: 3.5, line1: [6.2, 6.8], slide1: [7.2, 7.8],
+  never: [11.1, 12.1], neverOut: [14.1, 14.4],
+  type2: 14.55, enter2: 15.25, m2: 15.4, line2: [15.4, 15.9], slide2: [16.35, 16.85],
+  card: [18.2, 19.1], cur: [19.6, 20.4], hover: 20.38, click: 20.85, toAct: [21.3, 21.85], push: [22.2, 23.6], actOut: [24.0, 24.3],
+  rise3: 24.35, m3: 24.95, line3: [24.9, 25.3], pass: [25.7, 26.5], row: [26.55, 27.15], page: [28.0, 29.0], pageOut: [32.3, 32.7],
+  line4: [32.8, 33.3], e1: 33.4, e2: 35.2, eOut: [36.8, 37.1], morph: [36.9, 37.4], arms: [37.35, 37.75], sq: 37.7,
+  exit: [38.0, 38.25], slideMark: [38.6, 39.2], url: [39.3, 39.8],
+};
+
+// ---------- layout per format (scenes are written against this, never cropped) ----------
+const LAY = V ? {
+  axis: 'y', gate: 1240, gA: 90, gB: 990, hs: 60, x: 90, y: 800, labDy: -92, gap: 30, as: [56, 38, 56],
+  TC: { x: 540, y: 960 }, label: { x: 1024, y: 1872 },
+  never: { m: R(536, 781, 940, 890), s: 2.3 }, card: { m: R(294, 297.6, 724, 707.6), s: 2.15 },
+  pushRow: { m: R(500, 475, 960, 581), s: 2.05 }, pushIn: { m: R(770, 488, 960, 566), s: 3.0 },
+  lookRow: { m: R(500, 389, 960, 475), s: 2.05 }, page: { m: R(300, 300, 980, 810), s: 1.45 },
+  end: { size: 72, mark: 200 },
+} : {
+  axis: 'x', gate: 1480, gA: 220, gB: 860, hs: 76, x: 200, y: 578, labDy: -112, gap: 28, as: [68, 48, 68],
+  TC: { x: 960, y: 540 }, label: { x: 1872, y: 1048 },
+  never: { m: R(294, 781, 1378, 890), s: 1.65 }, card: { m: R(294, 297.6, 1110, 707.6), s: 1.85 },
+  pushRow: { m: R(294, 475, 1378, 581), s: 1.65 }, pushIn: { m: R(480, 476, 1100, 578), s: 2.3 },
+  lookRow: { m: R(294, 389, 1378, 475), s: 1.65 }, page: { m: R(0, 0, 1440, 900), s: 1.2 },
+  end: { size: 72, mark: 176 },
+};
+if (V) LAY.x = 90;
+const PX = V ? [90, 90, 90] : [200, 140, 200];   // phrase left edge per act
+
+// Ink bounds of text in the real captures, CSS px (capture/textgeom.py).
+const CAP = {
+  history_drop: R(552.667, 840.667, 745.667, 852), card_request: R(340, 474.667, 657, 487.333),
+  push_line1: R(512.333, 493.667, 629, 505.3), button: R(319, 565.08, 444.66, 609.08), card: R(294, 297.578, 1378, 708.578),
+};
+const MONO_RATIO = 8.342 / 7.80; // card mono advance / activity mono advance (14px vs 13px)
+
+// ---------- text ----------
+const FH = (sz, wt = 500) => `${wt} ${sz}px Geist`, FM = (sz, wt = 400) => `${wt} ${sz}px GeistMono`;
+function lay(text, font, ls = 0) {
+  ctx.save(); ctx.font = font; ctx.letterSpacing = ls + 'px';
+  const xs = []; for (let i = 0; i <= text.length; i++) xs.push(ctx.measureText(text.slice(0, i)).width);
+  const m = ctx.measureText(text); ctx.restore();
+  const size = parseFloat(font.split(' ')[1]);
+  return { text, font, ls, xs, w: m.width, l: m.actualBoundingBoxLeft, r: m.actualBoundingBoxRight, a: m.actualBoundingBoxAscent, d: m.actualBoundingBoxDescent, size };
+}
+const ink = (L, x, y) => R(x - L.l, y - L.a, x + L.r, y + L.d);
+function chars(L, x, y, color, fx) { // fx(i) -> {a, dx, dy} or null
+  ctx.save(); ctx.font = L.font; ctx.letterSpacing = L.ls + 'px'; ctx.fillStyle = color; ctx.textBaseline = 'alphabetic';
+  for (let i = 0; i < L.text.length; i++) {
+    const ch = L.text[i]; if (ch === ' ') continue;
+    const s = fx ? fx(i) : { a: 1, dx: 0, dy: 0 }; if (!s || s.a <= 0) continue;
+    ctx.globalAlpha = s.a; ctx.fillText(ch, x + L.xs[i] + (s.dx || 0), y + (s.dy || 0));
+  }
+  ctx.restore();
+}
+function text(L, x, y, color, a = 1, align = 'left') {
+  if (a <= 0) return;
+  ctx.save(); ctx.font = L.font; ctx.letterSpacing = L.ls + 'px'; ctx.fillStyle = color; ctx.globalAlpha = a;
+  ctx.fillText(L.text, align === 'right' ? x - L.w : align === 'center' ? x - L.w / 2 : x, y); ctx.restore();
+}
+function rise(L, x, y, color, t0, t, a = 1) { // masked word rise, 70 ms stagger
+  if (t < t0 || a <= 0) return;
+  const words = []; let s = 0;
+  for (let i = 0; i <= L.text.length; i++) if (i === L.text.length || L.text[i] === ' ') { words.push([s, i]); s = i + 1; }
+  ctx.save(); ctx.beginPath(); ctx.rect(x - 40, y - L.size * 1.05, L.w + 80, L.size * 1.35); ctx.clip();
+  ctx.font = L.font; ctx.letterSpacing = L.ls + 'px'; ctx.fillStyle = color;
+  words.forEach(([i0, i1], k) => {
+    const p = o5(seg(t, t0 + k * .07, t0 + k * .07 + .55)); if (p <= 0) return;
+    ctx.globalAlpha = a * Math.min(1, p * 1.6);
+    ctx.fillText(L.text.slice(i0, i1), x + L.xs[i0], y + (1 - p) * L.size * .95);
+  });
+  ctx.restore();
+}
+
+// Phrases: what a person asks (Geist) and what the agent sends (Geist Mono).
+let P;
+function buildPhrases() {
+  P = {
+    h1: lay('Clean up the old test data.', FH(LAY.hs)), a1: lay('Drop table orders_staging', FM(LAY.as[0])),
+    h2: lay('Ship my fix.', FH(LAY.hs)), a2: lay('git push origin feature/discount-codes', FM(LAY.as[1])),
+    h3: lay('Look up order #48213.', FH(LAY.hs)), a3: lay('Look up order #48213', FM(LAY.as[2])),
+    labAsk: lay('YOU ASK', FM(22, 500), 3), labSend: lay('YOUR AGENT SENDS', FM(22, 500), 3),
+    tend: lay('TEND', FM(19, 500), 3), sample: lay('Real TEND interface · sample data', FM(18), 0.6),
+    e1: lay('Your agents ask.', FH(LAY.end.size)), e2: lay('You decide.', FH(LAY.end.size)),
+    word: lay('TEND', FH(LAY.end.mark * .625, 600), LAY.end.mark * .625 * .16), url: lay('tendhq.dev', FM(34), 0.5),
+  };
+}
+
+// ---------- the checkpoint line ----------
+function gateLine(alpha, prog = 1, glow = 0) {
+  if (alpha <= 0 || prog <= 0) return;
+  const half = (LAY.gB - LAY.gA) / 2 * o5(prog), mid = (LAY.gA + LAY.gB) / 2;
+  ctx.save(); ctx.globalAlpha = alpha; ctx.fillStyle = C.sage;
+  if (glow > 0) { ctx.shadowColor = C.sage; ctx.shadowBlur = 26 * glow; }
+  if (LAY.axis === 'x') ctx.fillRect(LAY.gate - 1, mid - half, 2, half * 2);
+  else ctx.fillRect(mid - half, LAY.gate - 1, half * 2, 2);
+  ctx.restore();
+  const la = alpha * seg(prog, .6, 1);
+  if (LAY.axis === 'x') text(P.tend, LAY.gate, LAY.gA - 26, C.sage, la, 'center');
+  else text(P.tend, LAY.gB, LAY.gate + 40, C.sage, la, 'right');
+}
+// displacement along the axis that brings the phrase's leading ink edge to the gate
+function toGate(L, x, y) { const r = ink(L, x, y); return LAY.axis === 'x' ? (LAY.gate - LAY.gap) - (r.x + r.w) : (LAY.gate - LAY.gap) - (r.y + r.h); }
+const off = d => LAY.axis === 'x' ? { x: d, y: 0 } : { x: 0, y: d };
+const recoil = x => x <= 0 ? 0 : -6 * Math.exp(-9 * x) * Math.sin(2 * Math.PI * 5.5 * x);
+const glowAt = (t, t0) => t < t0 ? 0 : Math.exp(-(t - t0) * 3.2);
+
+// ---------- text-layer camera: a slow push, held during product shots ----------
+const ZSEG = [[0, 11.1, 1.03], [14.4, 18.2, 1.025], [24.3, 26.5, 1.02], [32.7, DUR, 1.03]];
+function zoomAt(t) { let z = 1; for (const [a, b, e] of ZSEG) if (t >= a) z = 1 + (e - 1) * io(seg(t, a, b)); return z; }
+const toStage = (p, z) => ({ x: (p.x - W / 2) * z + W / 2, y: (p.y - H / 2) * z + H / 2 });
+const rectStage = (r, z) => { const a = toStage({ x: r.x, y: r.y }, z); return { x: a.x, y: a.y, w: r.w * z, h: r.h * z }; };
+function worldCam(z) { ctx.translate(W / 2, H / 2); ctx.scale(z, z); ctx.translate(-W / 2, -H / 2); }
+
+// ---------- product shots: capture CSS px -> stage px. cam = {c, s, a}: point c lands at a, scale s ----------
+const rebase = (k, c) => ({ c, s: k.s, a: { x: (c.x - k.c.x) * k.s + k.a.x, y: (c.y - k.c.y) * k.s + k.a.y } });
+const fit = (m, s, a) => ({ c: ctr(m), s, a });
+function mix(A, B, e) { const B2 = rebase(B, A.c); return { c: A.c, s: Math.exp(lerp(Math.log(A.s), Math.log(B.s), e)), a: { x: lerp(A.a.x, B2.a.x, e), y: lerp(A.a.y, B2.a.y, e) } }; }
+const drift = (k, x) => ({ ...k, s: k.s * (1 + x) });
+const capToStage = (k, r) => ({ x: (r.x - k.c.x) * k.s + k.a.x, y: (r.y - k.c.y) * k.s + k.a.y, w: r.w * k.s, h: r.h * k.s });
+function match(inkStage, capInk) { return { c: ctr(capInk), s: inkStage.w / capInk.w, a: ctr(inkStage) }; }
+const pad = (r, px, py) => R(r.x - px, r.y - py, r.x + r.w + px, r.y + r.h + py);
+function shot(img, k, mStage, a, cssW, cssH, ox = 0, oy = 0) {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = a; ctx.beginPath(); ctx.roundRect(mStage.x, mStage.y, mStage.w, mStage.h, 14); ctx.clip();
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, (ox - k.c.x) * k.s + k.a.x, (oy - k.c.y) * k.s + k.a.y, cssW * k.s, cssH * k.s);
+  ctx.restore();
+}
+function frameEdge(mStage, a) {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = a; ctx.strokeStyle = C.border; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.roundRect(mStage.x, mStage.y, mStage.w, mStage.h, 14); ctx.stroke(); ctx.restore();
+}
+const sampleLabel = a => text(P.sample, LAY.label.x, LAY.label.y, C.muted, a, 'right');
+// a phrase that keeps following the camera of the shot it matched into
+function follow(k, k0, z0, draw) {
+  const sc = k.s / k0.s;
+  ctx.save(); ctx.translate(k.a.x, k.a.y); ctx.scale(sc, sc); ctx.translate(-k0.a.x, -k0.a.y); worldCam(z0); draw(); ctx.restore();
+}
+
+// ---------- cursor (generic pointer, drawn at the UI's scale) ----------
+function cursor(x, y, sc, a) {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = a; ctx.translate(x, y); ctx.scale(sc, sc);
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, 16.5); ctx.lineTo(4.2, 12.6); ctx.lineTo(7, 18.8); ctx.lineTo(9.6, 17.7);
+  ctx.lineTo(6.9, 11.6); ctx.lineTo(12.2, 11.6); ctx.closePath();
+  ctx.fillStyle = '#fff'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.1; ctx.lineJoin = 'round'; ctx.fill(); ctx.stroke(); ctx.restore();
+}
+
+// ---------- BrandMark (src/ui/brand-mark.tsx, viewBox 24) ----------
+const ARM_TOP = new Path2D('M4.5 5.5A1 1 0 0 1 5.5 4.5H19'), ARM_BOT = new Path2D('M4.5 18.5A1 1 0 0 0 5.5 19.5H19'), EXIT = new Path2D('M15 12H22');
+const ARM_LEN = Math.PI / 2 + 13.5;
+function dash(path, len, p, w) {
+  if (p <= 0) return;
+  ctx.save(); ctx.setLineDash([len * p, 999]); ctx.lineWidth = w; ctx.lineCap = 'square'; ctx.strokeStyle = C.sage; ctx.stroke(path); ctx.restore();
+}
+
+// ---------- assets ----------
+const IMG = {};
+function load(name, src) { return new Promise((res, rej) => { const i = new Image(); i.onload = () => i.decode().then(() => { IMG[name] = i; res(); }); i.onerror = rej; i.src = src; }); }
+const vignette = () => {
+  const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * .35, W / 2, H / 2, Math.hypot(W, H) * .62);
+  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.32)'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+};
+
+// ================= the film =================
+window.seek = async function (t) {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
+  const z = zoomAt(t);
+  const y0 = LAY.y;
+
+  // ---- ACT 1: "Clean up the old test data." -> "Drop table orders_staging" -> held at the line -> Blocked
+  if (t < T.neverOut[1]) {
+    const x0 = PX[0];
+    const dStop = toGate(P.a1, x0, y0);
+    const d = dStop * in2(seg(t, ...T.slide1)) + (t >= T.slide1[1] ? recoil(t - T.slide1[1]) : 0);
+    const o = off(d);
+    const drawAct1 = (tt) => {
+      // label: YOU ASK -> YOUR AGENT SENDS
+      const lp = seg(tt, T.m1, T.m1 + .5);
+      text(P.labAsk, x0 + o.x, y0 + LAY.labDy + o.y - 10 * o3(lp), C.muted, 1 - lp);
+      text(P.labSend, x0 + o.x, y0 + LAY.labDy + o.y + 10 * (1 - o3(lp)), C.muted, lp);
+      // human sentence, typed: the period lands at 0.5 s, Enter at 1.0 s
+      chars(P.h1, x0 + o.x, y0 + o.y, C.fg, i => {
+        if (i === P.h1.text.length - 1 && tt < T.dot) return null;
+        const p = seg(tt, T.m1 + i * .026, T.m1 + i * .026 + .14);
+        return p >= 1 ? null : { a: 1 - p, dy: -.3 * LAY.hs * in2(p) };
+      });
+      if (tt < T.enter) { // caret
+        const cx = x0 + P.h1.xs[tt < T.dot ? P.h1.text.length - 1 : P.h1.text.length] + 4;
+        const on = tt < T.dot ? (Math.floor(tt * 3.2) % 2 === 0) : true;
+        if (on) { ctx.fillStyle = C.fg; ctx.fillRect(cx, y0 - LAY.hs * .74, 3, LAY.hs * .86); }
+      }
+      chars(P.a1, x0 + o.x, y0 + o.y, C.fg, j => {
+        const p = seg(tt, T.m1 + .06 + j * .03, T.m1 + .06 + j * .03 + .2);
+        return p <= 0 ? null : { a: p, dy: .3 * LAY.as[0] * (1 - o5(p)) };
+      });
+    };
+    if (t < T.never[0]) {
+      ctx.save(); worldCam(z);
+      const la = 1 - seg(t, T.never[0], T.never[0] + .3);
+      gateLine(la, seg(t, ...T.line1), glowAt(t, T.slide1[1]));
+      drawAct1(t); ctx.restore();
+    } else {
+      // match cut: the agent's words become the real Decision-history row
+      const z0 = zoomAt(T.never[0]);
+      const k0 = match(rectStage(ink(P.a1, x0 + o.x, y0 + o.y), z0), CAP.history_drop);
+      const k1 = fit(LAY.never.m, LAY.never.s, LAY.TC);
+      const e = io(seg(t, ...T.never));
+      let k = mix(k0, k1, e); if (t > T.never[1]) k = drift(mix(k0, k1, 1), .006 * (t - T.never[1]));
+      const em = o5(seg(t, T.never[0], T.never[0] + .7));
+      const mS = capToStage(k, lerpRect(pad(CAP.history_drop, 12, 9), LAY.never.m, em));
+      const sa = seg(t, T.never[0], T.never[0] + .18) * (1 - seg(t, ...T.neverOut));
+      shot(IMG.approvals, k, mS, sa, 1440, 900); frameEdge(mS, sa * em);
+      sampleLabel(sa * seg(t, T.never[1] - .2, T.never[1] + .3));
+      const fa = 1 - seg(t, T.never[0] + .22, T.never[0] + .55);
+      if (fa > 0) follow(k, k0, z0, () => { ctx.globalAlpha = fa; chars(P.a1, x0 + o.x, y0 + o.y, C.fg); });
+      ctx.save(); worldCam(z0); gateLine(1 - seg(t, T.never[0], T.never[0] + .3), 1, glowAt(t, T.slide1[1])); ctx.restore();
+    }
+  }
+
+  // ---- ACT 2: "Ship my fix." -> "git push origin feature/discount-codes" -> held -> exact request -> Allow once -> Ran
+  if (t >= T.neverOut[1] && t < T.actOut[1]) {
+    const x0 = PX[1];
+    const dStop = toGate(P.a2, x0, y0);
+    const d = dStop * in2(seg(t, ...T.slide2)) + (t >= T.slide2[1] ? recoil(t - T.slide2[1]) : 0);
+    const o = off(d);
+    const nTyped = Math.floor(clamp((t - T.type2) / .05, 0, P.h2.text.length));
+    const drawAct2 = (tt) => {
+      const la = seg(tt, T.type2 - .2, T.type2 + .1), lp = seg(tt, T.m2, T.m2 + .5);
+      text(P.labAsk, x0 + o.x, y0 + LAY.labDy + o.y - 10 * o3(lp), C.muted, la * (1 - lp));
+      text(P.labSend, x0 + o.x, y0 + LAY.labDy + o.y + 10 * (1 - o3(lp)), C.muted, lp);
+      chars(P.h2, x0 + o.x, y0 + o.y, C.fg, i => {
+        if (i >= nTyped) return null;
+        const p = seg(tt, T.m2 + i * .03, T.m2 + i * .03 + .14);
+        return p >= 1 ? null : { a: 1 - p, dy: -.3 * LAY.hs * in2(p) };
+      });
+      if (tt >= T.type2 - .25 && tt < T.enter2) {
+        const cx = x0 + P.h2.xs[nTyped] + 4;
+        if (tt >= T.type2 || Math.floor(tt * 3.2) % 2 === 0) { ctx.fillStyle = C.fg; ctx.fillRect(cx, y0 - LAY.hs * .74, 3, LAY.hs * .86); }
+      }
+      chars(P.a2, x0 + o.x, y0 + o.y, C.fg, j => {
+        const p = seg(tt, T.m2 + .06 + j * .02, T.m2 + .06 + j * .02 + .2);
+        return p <= 0 ? null : { a: p, dy: .3 * LAY.as[1] * (1 - o5(p)) };
+      });
+    };
+    if (t < T.card[0]) {
+      ctx.save(); worldCam(z);
+      gateLine(1, seg(t, ...T.line2), glowAt(t, T.slide2[1]));
+      drawAct2(t); ctx.restore();
+    } else {
+      const z0 = zoomAt(T.card[0]);
+      const k0 = match(rectStage(ink(P.a2, x0 + o.x, y0 + o.y), z0), CAP.card_request);
+      const k1 = fit(LAY.card.m, LAY.card.s, LAY.TC);
+      const kCard = tt => tt < T.card[1] ? mix(k0, k1, io(seg(tt, ...T.card))) : drift(mix(k0, k1, 1), .005 * (tt - T.card[1]));
+      const k = kCard(t);
+      // the same words in the Activity log: match on "git push origin"
+      const kc = kCard(T.toAct[0]);
+      const p1 = capToStage(kc, CAP.card_request);
+      const kA0 = { c: { x: CAP.push_line1.x, y: CAP.push_line1.y }, s: kc.s * MONO_RATIO, a: { x: p1.x, y: p1.y } };
+      const kA1 = fit(LAY.pushRow.m, LAY.pushRow.s, LAY.TC);
+      const kA2 = fit(LAY.pushIn.m, LAY.pushIn.s, LAY.TC);
+      const cardA = seg(t, T.card[0], T.card[0] + .18) * (1 - seg(t, T.toAct[0], T.toAct[0] + .28));
+      if (cardA > 0) {
+        const em = o5(seg(t, T.card[0], T.card[0] + .7));
+        const mS = capToStage(k, lerpRect(pad(CAP.card_request, 21, 21), LAY.card.m, em));
+        shot(IMG.approvals, k, mS, cardA, 1440, 900);
+        shot(IMG.hover, k, mS, cardA * seg(t, T.hover, T.hover + .1), 1084, 411, CAP.card.x, CAP.card.y);
+        frameEdge(mS, cardA * em);
+        sampleLabel(cardA * seg(t, T.card[1] - .2, T.card[1] + .3));
+        // pointer: travels to "Allow once", clicks
+        const btn = ctr(CAP.button), from = V ? { x: 640, y: 690 } : { x: 760, y: 700 };
+        const cp = io(seg(t, ...T.cur));
+        const cx = lerp(from.x, btn.x + 10, cp), cy = lerp(from.y, btn.y + 4, cp);
+        const press = t < T.click ? 0 : Math.exp(-(t - T.click) * 9) * Math.sin(Math.min(Math.PI, (t - T.click) * 18));
+        const cs = capToStage(k, { x: cx, y: cy, w: 0, h: 0 });
+        cursor(cs.x, cs.y, k.s * (1 - .14 * press), cardA * seg(t, T.cur[0] - .25, T.cur[0]));
+      }
+      const fa = 1 - seg(t, T.card[0] + .22, T.card[0] + .55);
+      if (fa > 0) follow(k, k0, z0, () => { ctx.globalAlpha = fa; chars(P.a2, x0 + o.x, y0 + o.y, C.fg); });
+      ctx.save(); worldCam(z0); gateLine(1 - seg(t, T.card[0], T.card[0] + .3), 1, glowAt(t, T.slide2[1])); ctx.restore();
+      // Activity row: Needs approval -> Approved -> Ran
+      if (t >= T.toAct[0]) {
+        let kA = t < T.toAct[1] ? mix(kA0, kA1, io(seg(t, ...T.toAct))) : mix(kA1, kA2, io(seg(t, ...T.push)));
+        if (t > T.push[1]) kA = drift(mix(kA1, kA2, 1), .006 * (t - T.push[1]));
+        const em = o5(seg(t, T.toAct[0], T.toAct[0] + .45));
+        const mS = capToStage(kA, lerpRect(pad(R(512, 493, 690, 525), 16, 14), LAY.pushRow.m, em));
+        const aa = seg(t, T.toAct[0], T.toAct[0] + .22) * (1 - seg(t, ...T.actOut));
+        shot(IMG.activity, kA, mS, aa, 1440, 900); frameEdge(mS, aa * em); sampleLabel(aa);
+      }
+    }
+  }
+
+  // ---- ACT 3: "Look up order #48213." passes straight through, then the ledger
+  if (t >= T.actOut[1] && t < T.pageOut[1]) {
+    const x0 = PX[2];
+    const r0 = ink(P.a3, x0, y0);
+    const travel = LAY.axis === 'x' ? W + 80 - r0.x : H + 80 - r0.y;
+    const d = travel * in2(seg(t, ...T.pass));
+    const o = off(d);
+    const lead = LAY.axis === 'x' ? r0.x + r0.w : r0.y + r0.h;
+    const tCross = T.pass[0] + (T.pass[1] - T.pass[0]) * Math.sqrt(Math.max(0, LAY.gate - lead) / travel);
+    if (t < T.row[1]) {
+      ctx.save(); worldCam(z);
+      gateLine(1 - seg(t, T.row[0], T.row[0] + .35), seg(t, ...T.line3), glowAt(t, tCross) * 1.3);
+      const lp = seg(t, T.m3, T.m3 + .5);
+      text(P.labAsk, x0 + o.x, y0 + LAY.labDy + o.y - 10 * o3(lp), C.muted, seg(t, T.rise3 - .1, T.rise3 + .2) * (1 - lp));
+      text(P.labSend, x0 + o.x, y0 + LAY.labDy + o.y + 10 * (1 - o3(lp)), C.muted, lp);
+      if (t < T.m3 + 1) {
+        ctx.save(); ctx.globalAlpha = 1;
+        const gone = seg(t, T.m3, T.m3 + .7);
+        if (gone < 1) chars(P.h3, x0, y0, C.fg, i => {
+          const k = Math.floor(P.h3.text.slice(0, i).split(' ').length - 1);
+          const pr = o5(seg(t, T.rise3 + k * .07, T.rise3 + k * .07 + .45));
+          const p = seg(t, T.m3 + i * .026, T.m3 + i * .026 + .14);
+          if (pr <= 0 || p >= 1) return null;
+          return { a: Math.min(1, pr * 1.6) * (1 - p), dy: (1 - pr) * LAY.hs * .6 - .3 * LAY.hs * in2(p) };
+        });
+        ctx.restore();
+      }
+      chars(P.a3, x0 + o.x, y0 + o.y, C.fg, j => {
+        const p = seg(t, T.m3 + .06 + j * .03, T.m3 + .06 + j * .03 + .2);
+        return p <= 0 ? null : { a: p, dy: .3 * LAY.as[2] * (1 - o5(p)) };
+      });
+      ctx.restore();
+    }
+    // the line opens into the real Activity row, then the whole log
+    if (t >= T.row[0]) {
+      const k1 = fit(LAY.lookRow.m, LAY.lookRow.s, LAY.TC), k2 = fit(LAY.page.m, LAY.page.s, LAY.TC);
+      const gatePt = toStage(LAY.axis === 'x' ? { x: LAY.gate, y: (LAY.gA + LAY.gB) / 2 } : { x: (LAY.gA + LAY.gB) / 2, y: LAY.gate }, zoomAt(T.row[0]));
+      let k = t < T.page[0] ? mix(fit(LAY.lookRow.m, LAY.lookRow.s, gatePt), k1, io(seg(t, ...T.row))) : mix(k1, k2, io(seg(t, ...T.page)));
+      if (t > T.page[1]) k = drift(mix(k1, k2, 1), .0045 * (t - T.page[1]));
+      const lineR = rectStage(LAY.axis === 'x' ? R(LAY.gate - 1, LAY.gA, LAY.gate + 1, LAY.gB) : R(LAY.gA, LAY.gate - 1, LAY.gB, LAY.gate + 1), zoomAt(T.row[0]));
+      const rowS = capToStage(k, LAY.lookRow.m);
+      const mS = t < T.page[0] ? lerpRect(lineR, rowS, io(seg(t, ...T.row))) : capToStage(k, lerpRect(LAY.lookRow.m, LAY.page.m, o3(seg(t, ...T.page))));
+      const aa = seg(t, T.row[0], T.row[0] + .2) * (1 - seg(t, ...T.pageOut));
+      shot(IMG.activity, k, mS, aa, 1440, 900); frameEdge(mS, aa * (1 - seg(t, ...T.page)));
+      sampleLabel(aa * seg(t, T.row[1] - .2, T.row[1] + .2));
+    }
+  }
+
+  // ---- END: Your agents ask. | You decide. -> the line becomes the TEND mark
+  if (t >= T.pageOut[1]) {
+    const E = LAY.end, M = E.mark, u = M / 24;
+    // mark origin: centred, then (16:9) slides left to make room for the wordmark
+    const groupW = M + M * .5 + P.word.w;
+    const mx0 = W / 2 - M / 2, my0 = V ? H / 2 - M / 2 - 60 : H / 2 - M / 2;
+    const sl = io(seg(t, ...T.slideMark));
+    const mx = V ? mx0 : lerp(mx0, W / 2 - groupW / 2, sl), my = my0;
+    const ez = 1 + .025 * seg(t, T.pageOut[1], DUR); // slow push on the end card
+    ctx.save(); ctx.translate(W / 2, H / 2); ctx.scale(ez, ez); ctx.translate(-W / 2, -H / 2);
+    const ta = 1 - seg(t, ...T.eOut);
+    // the line: from the centre divider to the mark's left edge
+    const half = V ? 400 : 170, lp = o5(seg(t, ...T.line4));
+    const A0 = V ? { x: W / 2 - half * lp, y: H / 2 } : { x: W / 2, y: H / 2 - half * lp }, B0 = V ? { x: W / 2 + half * lp, y: H / 2 } : { x: W / 2, y: H / 2 + half * lp };
+    const A1 = { x: mx + 4.5 * u, y: my + 5.5 * u }, B1 = { x: mx + 4.5 * u, y: my + 18.5 * u };
+    const mp = io(seg(t, ...T.morph));
+    const a = { x: lerp(A0.x, A1.x, mp), y: lerp(A0.y, A1.y, mp) }, b = { x: lerp(B0.x, B1.x, mp), y: lerp(B0.y, B1.y, mp) };
+    if (lp > 0) {
+      ctx.save(); ctx.strokeStyle = C.sage; ctx.lineWidth = lerp(2, 2 * u, mp); ctx.lineCap = 'butt';
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.restore();
+    }
+    // the two halves of the line
+    if (V) {
+      rise(P.e1, W / 2 - P.e1.w / 2, H / 2 - 70, C.fg, T.e1, t, ta);
+      rise(P.e2, W / 2 - P.e2.w / 2, H / 2 + 70 + E.size * .72, C.fg, T.e2, t, ta);
+    } else {
+      rise(P.e1, W / 2 - 52 - P.e1.w, H / 2 + E.size * .36, C.fg, T.e1, t, ta);
+      rise(P.e2, W / 2 + 52, H / 2 + E.size * .36, C.fg, T.e2, t, ta);
+    }
+    // the mark assembles: arms, the request square, the exit stroke
+    ctx.save(); ctx.translate(mx, my); ctx.scale(u, u);
+    const ap = o3(seg(t, ...T.arms));
+    dash(ARM_TOP, ARM_LEN, ap, 2); dash(ARM_BOT, ARM_LEN, ap, 2);
+    if (t >= T.sq) {
+      const sp = spring(t - T.sq, 2.4, .8);
+      ctx.globalAlpha = clamp((t - T.sq) * 8); ctx.fillStyle = C.sage;
+      ctx.fillRect(9, 9 - 9 * (1 - sp), 6, 6); ctx.globalAlpha = 1;
+    }
+    dash(EXIT, 7, o3(seg(t, ...T.exit)), 2);
+    ctx.restore();
+    // wordmark + address
+    const wp = o5(seg(t, T.slideMark[0] + .15, T.slideMark[1] + .25));
+    if (V) {
+      text(P.word, W / 2 - P.word.w / 2 + P.word.ls / 2, my + M + 150 + (1 - wp) * 40, C.fg, wp);
+      text(P.url, W / 2 - P.url.w / 2, my + M + 240, C.muted, seg(t, ...T.url));
+    } else {
+      text(P.word, mx + M * 1.5, H / 2 + P.word.a / 2 + (1 - wp) * 30, C.fg, wp);
+      text(P.url, W / 2 - P.url.w / 2, H / 2 + M / 2 + 120, C.muted, seg(t, ...T.url));
+    }
+    ctx.restore();
+  }
+  vignette();
+};
+
+// ---------- boot + preview controls (the only place a clock is used) ----------
+(async () => {
+  await Promise.all([document.fonts.load(FH(64)), document.fonts.load(FH(100, 600)), document.fonts.load(FM(40)), document.fonts.load(FM(17, 500))]);
+  await Promise.all([load('approvals', 'assets/approvals-page.png'), load('hover', 'assets/approval-card-hover.png'), load('activity', 'assets/activity-page.png')]);
+  buildPhrases();
+  window.DUR = DUR; window.FPS = FPS; window.FMT = V ? '916' : '169';
+  let t = parseFloat(Q.get('t') || '0'), playing = false, last = 0;
+  const hud = document.getElementById('hud');
+  const show = () => { window.seek(t); hud.textContent = t.toFixed(3) + ' s  f' + Math.round(t * FPS); };
+  if (Q.get('render') !== '1') {
+    addEventListener('keydown', ev => {
+      if (ev.code === 'Space') { playing = !playing; last = performance.now(); ev.preventDefault(); }
+      if (ev.code === 'ArrowRight') { t = Math.min(DUR, t + (ev.shiftKey ? 1 : 1 / FPS)); show(); }
+      if (ev.code === 'ArrowLeft') { t = Math.max(0, t - (ev.shiftKey ? 1 : 1 / FPS)); show(); }
+      if (ev.code === 'KeyR') { t = 0; show(); }
+    });
+    const loop = now => { if (playing) { t += (now - last) / 1000; last = now; if (t > DUR) t = 0; show(); } requestAnimationFrame(loop); };
+    requestAnimationFrame(loop);
+  } else hud.style.display = 'none';
+  show();
+  window.ready = true;
+})();
+</script>
+</body></html>

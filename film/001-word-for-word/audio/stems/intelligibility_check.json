@@ -1,0 +1,17 @@
+{
+ "mono_fullband": {
+  "word_error_rate": 0.0,
+  "min_word_prob": 0.38,
+  "heard": "You ask in intentions. Agents act in exact words. Tend holds it here before anything runs. Some words never become actions. Some wait for you, exactly as written. Allow it once. It runs once. Everything you've allowed goes straight through. And every word is kept. Your agents ask. You decide."
+ },
+ "phone_band_300_3400": {
+  "word_error_rate": 0.0,
+  "min_word_prob": 0.38,
+  "heard": "You ask in intentions. Agents act in exact words. Tend holds it here before anything runs. Some words never become actions. Some wait for you exactly as written. Allow it once. It runs once. Everything you've allowed goes straight through. And every word is kept. Your agents ask. You decide."
+ },
+ "narrowband_8k": {
+  "word_error_rate": 0.0,
+  "min_word_prob": 0.4,
+  "heard": "You ask in intentions. Agents act in exact words. Tend holds it here before anything runs. Some words never become actions. Some wait for you exactly as written. Allow it once. It runs once. Everything you've allowed goes straight through. And every word is kept. Your agents ask. You decide."
+ }
+}
